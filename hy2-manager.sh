@@ -135,18 +135,32 @@ check_script_integrity() {
     fi
 }
 
-# 打印标题
+# Fill the Kite letter shapes with printable single-column characters.
 print_header() {
+    local mask char row index
+    local alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@%&*+=:;?'
     clear
     printf '%b' "$CYAN"
-    cat <<'KITE'
- KKK   KKK   IIIIIII   TTTTTTTTT   EEEEEEEEE
- KKK  KKK       III       TTT      EEE
- KKK KKK        III       TTT      EEEEEEE
- KKKK KKK       III       TTT      EEE
- KKK   KKK   IIIIIII      TTT      EEEEEEEEE
-KITE
-    printf '%b\n\n' "$NC"
+    while IFS= read -r mask; do
+        row=""
+        for (( index=0; index < ${#mask}; index++ )); do
+            char=${mask:index:1}
+            if [[ "$char" == '#' ]]; then
+                char=${alphabet:RANDOM % ${#alphabet}:1}
+            fi
+            row+="$char"
+        done
+        printf '%s\n' "$row"
+    done <<'KITE_SHAPES'
+ ##   ##    ##      ##
+ ##  ##             ##
+ ## ##     ###    ######    #####
+ ####       ##      ##     ##   ##
+ ## ##      ##      ##     #######
+ ##  ##     ##      ##     ##
+ ##   ##  ######     ###    ######
+KITE_SHAPES
+    printf '%b\n' "$NC"
 }
 
 # 打印菜单
@@ -209,8 +223,8 @@ first_setup() {
     safe_source_script "$SCRIPT_DIR/install.sh" "安装脚本" || return 1
     if (( ! was_installed )) || [[ ! -f "$CONFIG_PATH" ]]; then
         new_config=1
-        read -r -p "首个账号 HY2-（输入 6 位字母或数字）：" suffix || return 1
-        [[ "$suffix" =~ ^[a-zA-Z0-9]{6}$ ]] || { log_error "用户名后缀须为 6 位英文字母或数字"; return 1; }
+        read -r -p "首个账号 HY2-（输入字母或数字）：" suffix || return 1
+        subscription_tool account "$suffix" >/dev/null || return 1
     fi
     if (( ! was_installed )); then
         install_hysteria2 || return 1
