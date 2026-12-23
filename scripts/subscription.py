@@ -111,8 +111,8 @@ def create_certificate(cert, key, name):
 
 
 def account_name(suffix):
-    if not re.fullmatch(r"[a-zA-Z0-9]{6}", suffix):
-        raise ValueError("用户名后缀须为 6 位英文字母或数字")
+    if not re.fullmatch(r"[a-zA-Z0-9]+", suffix):
+        raise ValueError("用户名后缀须至少包含一个英文字母或数字，且只能使用英文字母或数字")
     return "hy2-" + suffix.lower()
 
 
@@ -344,6 +344,8 @@ def main():
     action, *args = sys.argv[1:]
     if action == "host":
         print(host_name(args[0]))
+    elif action == "account":
+        print(account_name(args[0]))
     elif action == "initial":
         build_initial(Path(args[0]), args[1], args[2])
     elif action == "port":

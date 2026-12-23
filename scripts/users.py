@@ -25,7 +25,6 @@ UNITS = Path("/etc/systemd/system")
 TIMER = "s-hy2-traffic.timer"
 COLLECTOR = "s-hy2-traffic.service"
 LEGACY_USER = "hy2-legacy"
-ACCOUNT = re.compile(r"hy2-[a-z0-9]{6}")
 OPENER = build_opener(ProxyHandler({}))
 
 
@@ -157,9 +156,8 @@ WantedBy=timers.target
     sub.run("systemctl", "enable", "--now", TIMER)
 
 
-def add_user(path, service, user, accept_migration):
-    if not ACCOUNT.fullmatch(user):
-        raise ValueError("账号应为 HY2- 加 6 位英文字母或数字")
+def add_user(path, service, suffix, accept_migration):
+    user = sub.account_name(suffix)
     with locked("users.lock"):
         raw, config = read_config(path)
         auth = config.get("auth") or {}
@@ -332,14 +330,15 @@ def menu(path, service):
             return
         try:
             if choice == "a":
-                user = sub.account_name(input("新账号 HY2-（输入 6 位字母或数字）：").strip())
+                suffix = input("新账号 HY2-（输入字母或数字）：").strip()
+                user = sub.account_name(suffix)
                 migrate = auth.get("type") == "password"
                 if migrate:
                     print(f"确认后会重启 HY2。当前密码迁到 {sub.display_name(LEGACY_USER)}，"
                           "原 Clash 地址可刷新，旧 HY2 直链需重新导入。")
                     if input("继续？[y/N]：").strip().lower() != "y":
                         continue
-                add_user(path, service, user, migrate)
+                add_user(path, service, suffix, migrate)
                 print("账号已新增。")
             elif choice.isascii() and choice.isdecimal() and 1 <= int(choice) <= len(keys):
                 user = keys[int(choice) - 1]
