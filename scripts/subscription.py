@@ -1,5 +1,7 @@
 """Generate the two subscriptions from the active Hysteria configuration."""
 
+import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -122,20 +124,33 @@ def build_initial(path, number):
     print(key)
 
 
-def node_info(config_path):
+def user_token(settings, user):
+    key = bytes.fromhex(settings["user_secret"])
+    return hmac.new(key, user.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def user_subscription(config_path, settings, user):
+    token = user_token(settings, user)
+    uri, payload = render(settings["host"], node_info(config_path, user))
+    url = f"{settings['scheme']}://{authority(settings['host'], settings['port'])}/sub/user-{token}.yaml"
+    return token, uri, payload, url
+
+
+def node_info(config_path, user=None):
     config = yaml.load(config_path.read_text(), Loader=yaml.BaseLoader)
     if not isinstance(config, dict):
         raise ValueError("Hysteria 配置为空")
     auth = config.get("auth") or {}
     if auth.get("type") == "password":
         password = auth.get("password", "")
-    elif auth.get("type", "").lower() == "userpass" and len(auth.get("userpass") or {}) == 1:
-        user, password = next(iter(auth["userpass"].items()))
+    elif auth.get("type", "").lower() == "userpass" and auth.get("userpass"):
+        user = next(iter(auth["userpass"])) if user is None else user
+        password = auth["userpass"].get(user)
         if not user or ":" in user or not password:
             raise ValueError("用户名或密码无效")
         password = f"{user}:{password}"
     else:
-        raise ValueError("订阅支持共享密码或一组用户名和密码")
+        raise ValueError("订阅支持共享密码或用户名和密码认证")
     if not password:
         raise ValueError("Hysteria 密码为空")
 
@@ -238,7 +253,10 @@ def web_settings(host, scheme, web_port, cert="", key=""):
             raise ValueError("请输入可读取的 HTTPS 证书和私钥绝对路径")
     elif scheme != "http":
         raise ValueError("订阅协议须为 http 或 https")
-    return dict(host=host, scheme=scheme, port=require_port(web_port), cert=cert, key=key, token=token)
+    settings = dict(host=host, scheme=scheme, port=require_port(web_port), cert=cert, key=key, token=token)
+    if "user_secret" in old:
+        settings["user_secret"] = old["user_secret"]
+    return settings
 
 
 def publish(config_path, settings, configure_web=False):
@@ -246,6 +264,15 @@ def publish(config_path, settings, configure_web=False):
     uri, payload = render(host, node_info(config_path))
     profile_path = STATE / "clash.yaml"
     url = f"{scheme}://{authority(host, port)}/sub/clash-{token}.yaml"
+    config = yaml.load(config_path.read_text(), Loader=yaml.BaseLoader)
+    auth = config.get("auth") or {}
+    if configure_web and "user_secret" not in settings:
+        settings["user_secret"] = secrets.token_hex(32)
+    profiles = [
+        user_subscription(config_path, settings, user)
+        for user in (auth.get("userpass") or {})
+        if auth.get("type", "").lower() == "userpass" and "user_secret" in settings
+    ]
     if configure_web:
         name = f"[{host}]" if ":" in host else host
         listener = f"[::]:{port}" if ":" in host else str(port)
@@ -253,12 +280,17 @@ def publish(config_path, settings, configure_web=False):
         if scheme == "https":
             listener += " ssl"
             tls = f"    ssl_certificate {settings['cert']};\n    ssl_certificate_key {settings['key']};\n"
-        nginx = f"""server {{
+        nginx = rf"""server {{
     listen {listener};
     server_name {name};
 {tls}    access_log off;
     location = /sub/clash-{token}.yaml {{
         alias {profile_path};
+        default_type application/yaml;
+        add_header Cache-Control no-store always;
+    }}
+    location ~ "^/sub/user-([a-f0-9]{{32}})\.yaml$" {{
+        alias {STATE}/users/$1.yaml;
         default_type application/yaml;
         add_header Cache-Control no-store always;
     }}
@@ -277,6 +309,8 @@ def publish(config_path, settings, configure_web=False):
                 save(WEB_CONFIG, previous, 0o644)
             raise
         save(STATE / WEB_SETTINGS, json.dumps(settings), 0o600)
+    for user_key, _, user_payload, _ in profiles:
+        save(STATE / "users" / f"{user_key}.yaml", user_payload, 0o644)
     save(profile_path, payload, 0o644)
     save(STATE / "links.txt", f"HY2 直连  {uri}\nClash 订阅  {url}\n", 0o600)
 
