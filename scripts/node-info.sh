@@ -105,6 +105,18 @@ configure_subscription() {
     allow_service_port "$web_port" tcp || true
 }
 
+print_subscription_links() {
+    local link
+    while IFS= read -r link; do
+        case "$link" in
+            "HY2 直连  "*|"Hysteria2 直连  "*)
+                printf '%bHysteria2 直连%b\n%s\n\n' "$CYAN" "$NC" "${link#*直连  }" ;;
+            "Clash 订阅  "*)
+                printf '%bClash 订阅%b\n%s\n' "$YELLOW" "$NC" "${link#*订阅  }" ;;
+        esac
+    done < /var/lib/s-hy2-sub/links.txt
+}
+
 display_node_info() {
     echo -e "${CYAN}=== 订阅链接 ===${NC}"
     if [[ ! -f /var/lib/s-hy2-sub/web.json ]]; then
@@ -112,6 +124,6 @@ display_node_info() {
     else
         refresh_subscriptions || { wait_for_user; return 0; }
     fi
-    cat /var/lib/s-hy2-sub/links.txt
+    print_subscription_links
     wait_for_user
 }

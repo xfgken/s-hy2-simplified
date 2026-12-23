@@ -3,12 +3,15 @@
 from contextlib import contextmanager
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import secrets
-import socket
+import select
 import subprocess
 import sys
+import termios
+import tty
 import time
 from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -21,8 +24,8 @@ import subscription as sub
 UNITS = Path("/etc/systemd/system")
 TIMER = "s-hy2-traffic.timer"
 COLLECTOR = "s-hy2-traffic.service"
-LEGACY_USER = "default"
-ACCOUNT = re.compile(r"[a-z0-9_-]{1,32}")
+LEGACY_USER = "hy2-legacy"
+ACCOUNT = re.compile(r"hy2-[a-z0-9]{6}")
 OPENER = build_opener(ProxyHandler({}))
 
 
@@ -47,7 +50,7 @@ def load_json(path, default):
     return json.loads(path.read_text()) if path.is_file() else default
 
 
-def api(settings, endpoint):
+def api(settings, endpoint, timeout=0.4):
     address = settings.get("listen", "")
     bind, _, port = address.rpartition(":")
     ip = {"127.0.0.1": bind, "[::1]": bind, "": "127.0.0.1",
@@ -56,14 +59,14 @@ def api(settings, endpoint):
         raise ValueError("统计接口必须可从本机访问并设置密钥")
     req = Request(f"http://{ip}:{sub.require_port(port)}/{endpoint}",
                   headers={"Authorization": settings["secret"]})
-    with OPENER.open(req, timeout=3) as result:
+    with OPENER.open(req, timeout=timeout) as result:
         data = json.load(result)
     if not isinstance(data, dict):
         raise ValueError("统计接口返回的数据无效")
     return data
 
 
-def sample(settings, service):
+def sample(settings, service, *, persist=True):
     history_path = sub.STATE / "traffic.json"
     with locked("traffic.lock"):
         history = load_json(history_path, {})
@@ -85,7 +88,8 @@ def sample(settings, service):
                 totals[key] += now - before if now >= before else now
         # Missing entries can reappear during the same invocation. Keep their snapshots.
         previous.update(current)
-        sub.save(history_path, json.dumps({"invocation": invocation, "last": previous, "total": total}), 0o600)
+        if persist:
+            sub.save(history_path, json.dumps({"invocation": invocation, "last": previous, "total": total}), 0o600)
         return total
 
 
@@ -155,7 +159,7 @@ WantedBy=timers.target
 
 def add_user(path, service, user, accept_migration):
     if not ACCOUNT.fullmatch(user):
-        raise ValueError("账号需为 1–32 位小写英文字母、数字、下划线或短横线")
+        raise ValueError("账号应为 HY2- 加 6 位英文字母或数字")
     with locked("users.lock"):
         raw, config = read_config(path)
         auth = config.get("auth") or {}
@@ -173,10 +177,7 @@ def add_user(path, service, user, accept_migration):
 
         stats = config.get("trafficStats") or {}
         if not stats.get("listen"):
-            with socket.socket() as listener:
-                listener.bind(("127.0.0.1", 0))
-                stats = {"listen": f"127.0.0.1:{listener.getsockname()[1]}",
-                         "secret": secrets.token_urlsafe(32)}
+            stats = sub.new_stats()
         if not stats.get("secret"):
             raise ValueError("已有流量统计接口，请先为它设置密钥")
 
@@ -189,15 +190,20 @@ def add_user(path, service, user, accept_migration):
         # Checkpoint before restarting when this instance is already monitored.
         if config.get("trafficStats"):
             sample(config["trafficStats"], service)
-        sub.save(path, updated_config, 0o600)
+        sub.save(path, updated_config, 0o600, preserve_mode=True)
+        restarted = False
         try:
+            check_access(path, service)
+            restarted = True
             sub.run("systemctl", "restart", service)
             wait_for_stats(stats, service)
             enable_timer(path, service)
             if web:
                 sub.publish(path, web, True)
         except (OSError, ValueError, subprocess.CalledProcessError, yaml.YAMLError):
-            sub.save(path, raw, 0o600)
+            sub.save(path, raw, 0o600, preserve_mode=True)
+            if not restarted:
+                raise
             sub.run("systemctl", "restart", service)
             if not timer_was_enabled and (UNITS / TIMER).is_file():
                 sub.run("systemctl", "disable", "--now", TIMER)
@@ -209,6 +215,25 @@ def add_user(path, service, user, accept_migration):
             raise
 
 
+def check_access(path, service):
+    _, config = read_config(path)
+    tls = config.get("tls") or {}
+    username = sub.run("systemctl", "show", "-p", "User", "--value", service,
+                       capture=True).strip() or "root"
+    group = sub.run("systemctl", "show", "-p", "Group", "--value", service,
+                    capture=True).strip()
+    command = ["runuser", "-u", username]
+    if group:
+        command.extend(("-g", group))
+    for filename in (path, *(path.parent / tls[key] for key in ("cert", "key") if tls.get(key))):
+        if subprocess.run([*command, "--", "test", "-r", str(filename)]).returncode:
+            raise ValueError(f"服务账号 {username} 无法读取 {filename}")
+
+
+def print_links(uri, url):
+    print(f"\033[36mHysteria2 直连\033[0m\n{uri}\n\n\033[33mClash 订阅\033[0m\n{url}")
+
+
 def show_links(path, user):
     _, config = read_config(path)
     if user not in ((config.get("auth") or {}).get("userpass") or {}):
@@ -217,58 +242,113 @@ def show_links(path, user):
     if settings is None or "user_secret" not in settings:
         print("请先在「系统维护」里配置订阅地址，再查看账号链接。")
         return
-    _, uri, _, url = sub.user_subscription(path, settings, user)
-    print(f"HY2 直连    {uri}\nClash 订阅  {url}")
+    token, uri, payload, url = sub.user_subscription(path, settings, user)
+    sub.save(sub.STATE / "users" / f"{token}.yaml", payload, 0o644)
+    print_links(uri, url)
 
 
-def show_users(path, service):
+def account_rows(path, service, auth, keys):
     _, config = read_config(path)
-    auth = config.get("auth") or {}
-    users = auth.get("userpass") or {}
     stats = config.get("trafficStats") or {}
     online = None
     total = load_json(sub.STATE / "traffic.json", {}).get("total", {})
+    rows = []
     if stats:
         try:
-            online = api(stats, "online")
-            total = sample(stats, service)
+            observed = api(stats, "online")
+            online = {user.lower(): count for user, count in observed.items()}
+        except (OSError, ValueError):
+            rows.append("在线状态暂不可用")
+        try:
+            total = sample(stats, service, persist=False)
         except (OSError, ValueError, subprocess.CalledProcessError):
-            print("统计接口暂不可用，累计流量显示上次保存值。")
-    if not users and auth.get("type") == "password":
-        print("当前使用共享密码。新增首个账号时可切换到多用户认证。")
-    for user in users:
-        connections = online.get(user, 0) if online is not None else None
+            rows.append("流量暂不可刷新，显示上次保存值")
+
+    if auth.get("type") == "password":
+        if not stats:
+            rows.append("共享密码模式尚未开启在线统计。新增首个账号后启用。")
+        elif online is not None:
+            rows.append(f"共享密码模式，当前有 {sum(online.values())} 个客户端连接。")
+    elif keys and not stats:
+        rows.append("尚未启用流量统计，在线状态未知。")
+    if online and set(online).difference(user.lower() for user in keys) and keys:
+        rows.append("检测到未匹配当前账号的连接，请重新导入此页对应账号的链接。")
+    for index, user in enumerate(keys, 1):
+        connections = online.get(user.lower(), 0) if online is not None else None
         status = "未知" if connections is None else (f"在线（{connections} 台）" if connections else "离线")
-        counts = total.get(user, {})
-        print(f"{user}  {status}  ↑ {display_size(counts.get('tx', 0))}  ↓ {display_size(counts.get('rx', 0))}")
-    return auth
+        counts = total.get(user.lower(), total.get(user, {}))
+        row = (f"{index}. {sub.display_name(user)}  {status}"
+               f"  上传: {display_size(counts.get('tx', 0))}  下载: {display_size(counts.get('rx', 0))}")
+        rows.append(f"\033[32m{row}\033[0m" if connections else row)
+    return rows
+
+
+def choose_account(path, service, auth, keys):
+    title = "\033[36m=== 用户管理（每秒刷新） ===\033[0m"
+    options = "\033[32mA. 新增账号\033[0m    0. 返回    输入编号查看订阅"
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("\n".join([title, *account_rows(path, service, auth, keys), options]))
+        return input("请选择：").strip().lower()
+
+    fd = sys.stdin.fileno()
+    terminal = termios.tcgetattr(fd)
+    selection = ""
+    try:
+        tty.setcbreak(fd)
+        while True:
+            rows = account_rows(path, service, auth, keys)
+            sys.stdout.write("\033[H\033[2J" + "\n".join([title, *rows, "", options, f"请选择：{selection}"]))
+            sys.stdout.flush()
+            deadline = time.monotonic() + 1
+            while select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
+                key = os.read(fd, 1)
+                if key in (b"a", b"A"):
+                    return "a"
+                if key in (b"\r", b"\n"):
+                    return selection
+                if not key or key == b"\x04":
+                    return "0"
+                if key in (b"\x08", b"\x7f") and selection:
+                    selection = selection[:-1]
+                    sys.stdout.write("\b \b")
+                if key.isdigit() and len(selection) < len(str(max(1, len(keys)))):
+                    selection += key.decode()
+                    sys.stdout.write(selection[-1])
+                sys.stdout.flush()
+                if time.monotonic() >= deadline:
+                    break
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, terminal)
+        print()
 
 
 def menu(path, service):
     while True:
-        print("\033[36m=== 用户管理 ===\033[0m")
-        auth = show_users(path, service)
-        print("\033[32m1.\033[0m 新增账号    \033[32m2.\033[0m 查看账号订阅    \033[32m3.\033[0m 刷新    \033[31m0.\033[0m 返回")
-        choice = input("请选择：").strip()
+        _, config = read_config(path)
+        auth = config.get("auth") or {}
+        keys = list(auth.get("userpass") or {})
+        choice = choose_account(path, service, auth, keys)
         if choice in ("0", ""):
             return
-        if choice == "3":
-            continue
-        if choice not in ("1", "2"):
-            continue
-        user = input("账号名称：").strip()
         try:
-            if choice == "1":
+            if choice == "a":
+                user = sub.account_name(input("新账号 HY2-（输入 6 位字母或数字）：").strip())
                 migrate = auth.get("type") == "password"
                 if migrate:
-                    print("首次切换会重启 HY2。当前密码迁到 default 账号，Clash 原订阅地址可刷新，旧 HY2 直链需重新导入。")
+                    print(f"确认后会重启 HY2。当前密码迁到 {sub.display_name(LEGACY_USER)}，"
+                          "原 Clash 地址可刷新，旧 HY2 直链需重新导入。")
                     if input("继续？[y/N]：").strip().lower() != "y":
                         continue
                 add_user(path, service, user, migrate)
                 print("账号已新增。")
+            elif choice.isascii() and choice.isdecimal() and 1 <= int(choice) <= len(keys):
+                user = keys[int(choice) - 1]
+            else:
+                continue
             show_links(path, user)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             print(f"操作失败：{error}")
+        input("按回车返回用户列表…")
 
 
 if __name__ == "__main__":
@@ -277,10 +357,16 @@ if __name__ == "__main__":
         path = Path(config_file)
         if action == "menu":
             menu(path, name)
-        elif action == "collect":
+        elif action == "check":
+            check_access(path, name)
+        elif action in ("collect", "enable"):
             _, config = read_config(path)
-            sample(config["trafficStats"], name)
-    except EOFError:
+            if action == "enable":
+                wait_for_stats(config["trafficStats"], name)
+                enable_timer(path, name)
+            else:
+                sample(config["trafficStats"], name)
+    except (EOFError, KeyboardInterrupt):
         pass
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, yaml.YAMLError) as error:
         sys.exit(f"用户管理失败：{error}")

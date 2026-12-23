@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -62,15 +64,17 @@ def dump(data):
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
 
-def save(path, data, mode):
+def save(path, data, mode, *, preserve_mode=False):
     path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as handle:
         tmp = Path(handle.name)
         try:
-            os.fchmod(handle.fileno(), mode)
             if path.exists():
                 old = path.stat()
                 os.fchown(handle.fileno(), old.st_uid, old.st_gid)
+                if preserve_mode:
+                    mode = stat.S_IMODE(old.st_mode)
+            os.fchmod(handle.fileno(), mode)
             handle.write(data)
             handle.close()
             tmp.replace(path)
@@ -106,7 +110,25 @@ def create_certificate(cert, key, name):
             raise
 
 
-def build_initial(path, number):
+def account_name(suffix):
+    if not re.fullmatch(r"[a-zA-Z0-9]{6}", suffix):
+        raise ValueError("用户名后缀须为 6 位英文字母或数字")
+    return "hy2-" + suffix.lower()
+
+
+def display_name(user):
+    return "HY2-" + user[4:] if user.startswith("hy2-") else user
+
+
+def new_stats():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return {"listen": f"127.0.0.1:{listener.getsockname()[1]}",
+                "secret": secrets.token_urlsafe(32)}
+
+
+def build_initial(path, number, suffix):
+    user = account_name(suffix)
     folder = path.parent
     cert, key = folder / "server.crt", folder / "server.key"
     if not cert.exists() and not key.exists() and (folder / "certs/server.crt").is_file():
@@ -117,7 +139,8 @@ def build_initial(path, number):
     save(path, dump({
         "listen": f":{require_port(number)}",
         "tls": {"cert": str(cert), "key": str(key)},
-        "auth": {"type": "password", "password": secrets.token_urlsafe(24)},
+        "auth": {"type": "userpass", "userpass": {user: secrets.token_urlsafe(24)}},
+        "trafficStats": new_stats(),
         "masquerade": {"type": "proxy", "proxy": {"url": "https://cdn.jsdelivr.net/", "rewriteHost": True}},
     }), 0o600)
     print(cert)
@@ -187,14 +210,16 @@ def node_info(config_path, user=None):
     obfs_password = (obfs.get(mode) or {}).get("password", "") if mode else ""
     if mode and not obfs_password:
         raise ValueError("Salamander 配置没有密码")
-    return first, hopping, password, sni, insecure, fingerprint, obfs_password
+    return first, hopping, password, sni, insecure, fingerprint, obfs_password, display_name(user) if user else "Hysteria2 节点"
 
 
 def render(host, info):
-    first, hopping, password, sni, insecure, fingerprint, obfs_password = info
+    first, hopping, password, sni, insecure, fingerprint, obfs_password, label = info
+    if label in {"Hysteria2", "DIRECT", "REJECT", "直连"}:
+        label = "HY2-" + label
     query = {}
     node = {
-        "name": "VPS", "type": "hysteria2", "server": host,
+        "name": label, "type": "hysteria2", "server": host,
         "port": first, "password": password, "alpn": ["h3"],
     }
     if hopping:
@@ -211,7 +236,7 @@ def render(host, info):
         query.update(obfs)
         node.update(obfs)
     tail = f"?{urlencode(query, quote_via=quote)}" if query else ""
-    uri = f"hysteria2://{quote(password, safe='')}@{authority(host, hopping or first)}/{tail}#VPS"
+    uri = f"hysteria2://{quote(password, safe='')}@{authority(host, hopping or first)}/{tail}#{quote(label, safe='')}"
     rules = ["DOMAIN-SUFFIX,local,DIRECT"]
     rules.extend(
         f"IP-CIDR{version},{block},DIRECT,no-resolve"
@@ -231,7 +256,7 @@ def render(host, info):
     profile = {
         "mode": "rule", "geodata-mode": True,
         "proxies": [node, {"name": "直连", "type": "direct"}],
-        "proxy-groups": [{"name": "Hysteria2", "type": "select", "proxies": ["VPS", "直连"]}],
+        "proxy-groups": [{"name": "Hysteria2", "type": "select", "proxies": [label, "直连"]}],
         "rules": rules,
     }
     return uri, dump(profile)
@@ -312,7 +337,7 @@ def publish(config_path, settings, configure_web=False):
     for user_key, _, user_payload, _ in profiles:
         save(STATE / "users" / f"{user_key}.yaml", user_payload, 0o644)
     save(profile_path, payload, 0o644)
-    save(STATE / "links.txt", f"HY2 直连  {uri}\nClash 订阅  {url}\n", 0o600)
+    save(STATE / "links.txt", f"Hysteria2 直连  {uri}\nClash 订阅  {url}\n", 0o600)
 
 
 def main():
@@ -320,7 +345,7 @@ def main():
     if action == "host":
         print(host_name(args[0]))
     elif action == "initial":
-        build_initial(Path(args[0]), args[1])
+        build_initial(Path(args[0]), args[1], args[2])
     elif action == "port":
         path = Path(args[0])
         first, hopping = port_range(args[1])
@@ -334,7 +359,7 @@ def main():
             raw = raw[:pos.start(1)] + f'"{bind}:{number}"' + raw[value_end:]
         else:
             raw = f'listen: ":{number}"\n' + raw
-        save(path, raw, 0o600)
+        save(path, raw, 0o600, preserve_mode=True)
     elif action in ("listen", "listen-spec"):
         config = yaml.load(Path(args[0]).read_text(), Loader=yaml.BaseLoader) or {}
         first, hopping = port_range((config.get("listen") or ":443").rsplit(":", 1)[-1])
