@@ -1,8 +1,6 @@
 #!/bin/bash
 
-# Hysteria2 配置管理脚本
-# 版本: 1.1.2
-# 作者: Hysteria2 Manager
+# Kite · Hysteria 2 管理脚本
 
 # 颜色定义
 readonly RED='\033[0;31m'
@@ -117,7 +115,7 @@ check_script_integrity() {
         "node-info.sh"
         "subscription.py"
         "sys-opt.sh"
-        "update.sh"
+        "users.py"
     )
     
     for script in "${required_scripts[@]}"; do
@@ -140,10 +138,15 @@ check_script_integrity() {
 # 打印标题
 print_header() {
     clear
-    echo -e "${CYAN}================================================${NC}"
-    echo -e "${CYAN}           Hysteria2 配置管理脚本 v1.1.2${NC}"
-    echo -e "${CYAN}================================================${NC}"
-    echo ""
+    printf '%b' "$CYAN"
+    cat <<'KITE'
+ KKK   KKK   IIIIIII   TTTTTTTTT   EEEEEEEEE
+ KKK  KKK       III       TTT      EEE
+ KKK KKK        III       TTT      EEEEEEE
+ KKKK KKK       III       TTT      EEE
+ KKK   KKK   IIIIIII      TTT      EEEEEEEEE
+KITE
+    printf '%b\n\n' "$NC"
 }
 
 # 打印菜单
@@ -169,26 +172,20 @@ system_maintenance() {
     echo -e "${GREEN}2.${NC} 域名管理"
     echo -e "${GREEN}3.${NC} 证书管理"
     echo -e "${GREEN}4.${NC} 更新 Hysteria2 核心"
-    echo -e "${GREEN}5.${NC} 检查原项目版本"
-    echo -e "${GREEN}6.${NC} 卸载服务"
-    echo -e "${GREEN}7.${NC} 系统性能优化 (BBR)"
+    echo -e "${GREEN}5.${NC} 卸载服务"
+    echo -e "${GREEN}6.${NC} 系统性能优化 (BBR)"
     echo -e "${RED}0.${NC} 返回"
     read -r -p "请选择：" item || return 0
     case "$item" in
-        1) if configure_subscription; then cat /var/lib/s-hy2-sub/links.txt; fi; wait_for_user ;;
+        1) if configure_subscription; then print_subscription_links; fi; wait_for_user ;;
         2) domain_management ;;
         3) certificate_management ;;
         4) if safe_source_script "$SCRIPT_DIR/install.sh" "安装脚本"; then
                if install_hysteria2_binary; then systemctl restart "$SERVICE_NAME" || log_error "核心更新后重启失败"; fi
            fi
            wait_for_user ;;
-        5) if safe_source_script "$SCRIPTS_DIR/update.sh" "更新模块"; then
-               log_info "本地版本: $(get_local_version)"
-               log_info "原项目版本: $(get_remote_version)"
-           fi
-           wait_for_user ;;
-        6) uninstall_hysteria ;;
-        7) if safe_source_script "$SCRIPTS_DIR/sys-opt.sh" "系统优化脚本"; then sys_optimization_menu; fi ;;
+        5) uninstall_hysteria ;;
+        6) if safe_source_script "$SCRIPTS_DIR/sys-opt.sh" "系统优化脚本"; then sys_optimization_menu; fi ;;
     esac
 }
 
@@ -205,36 +202,47 @@ wait_hy2_listener() {
 }
 
 first_setup() {
-    local was_installed=0 chosen files
+    local was_installed=0 chosen files suffix service_user new_config=0
     if check_hysteria_installed; then
         was_installed=1
     fi
     safe_source_script "$SCRIPT_DIR/install.sh" "安装脚本" || return 1
+    if (( ! was_installed )) || [[ ! -f "$CONFIG_PATH" ]]; then
+        new_config=1
+        read -r -p "首个账号 HY2-（输入 6 位字母或数字）：" suffix || return 1
+        [[ "$suffix" =~ ^[a-zA-Z0-9]{6}$ ]] || { log_error "用户名后缀须为 6 位英文字母或数字"; return 1; }
+    fi
     if (( ! was_installed )); then
         install_hysteria2 || return 1
     fi
     configure_web_server_and_subscription || return 1
 
-    if (( ! was_installed )) || [[ ! -f "$CONFIG_PATH" ]]; then
+    if (( new_config )); then
         read -r -p "HY2 UDP 端口 [443]：" chosen || return 1
         chosen=${chosen:-443}
-        files=$(subscription_tool initial "$CONFIG_PATH" "$chosen") || return 1
-        if id hysteria >/dev/null 2>&1; then
+        files=$(subscription_tool initial "$CONFIG_PATH" "$chosen" "$suffix") || return 1
+        service_user=$(systemctl show -p User --value "$SERVICE_NAME") || return 1
+        if [[ -n "$service_user" && "$service_user" != root ]]; then
             local cert key
             cert=${files%%$'\n'*}
             key=${files#*$'\n'}
-            chown hysteria:hysteria "$CONFIG_PATH" "$cert" "$key" || return 1
+            chown "$service_user" "$CONFIG_PATH" "$cert" "$key" || return 1
         fi
     else
         chosen=$(subscription_tool listen-spec "$CONFIG_PATH") || return 1
     fi
     allow_service_port "$chosen" udp || true
-    if ! systemctl enable --now "$SERVICE_NAME" || ! wait_hy2_listener "$chosen"; then
-        log_error "HY2 未监听 UDP ${chosen%%-*}。可用 journalctl -u $SERVICE_NAME 查看日志。"
+    if ! python3 "$SCRIPTS_DIR/users.py" check "$CONFIG_PATH" "$SERVICE_NAME" ||
+       ! systemctl enable --now "$SERVICE_NAME" || ! wait_hy2_listener "$chosen"; then
+        journalctl -u "$SERVICE_NAME" -n 6 --no-pager >&2
+        log_error "HY2 未监听 UDP ${chosen%%-*}。"
         return 1
     fi
+    if (( new_config )); then
+        python3 "$SCRIPTS_DIR/users.py" enable "$CONFIG_PATH" "$SERVICE_NAME" || return 1
+    fi
     configure_subscription || return 1
-    cat /var/lib/s-hy2-sub/links.txt
+    print_subscription_links
     wait_for_user
 }
 
@@ -250,7 +258,7 @@ legacy_hopping_rule() {
 }
 
 apply_service_port() {
-    local desired="$1" snapshot legacy="$CONFIG_PATH" removed=0 active=0
+    local desired="$1" snapshot legacy="$CONFIG_PATH" removed=0 active=0 restart_attempted=0
     local -a legacy_rule=()
     legacy="${legacy%/*}/port-hopping.conf"
     [[ "$desired" =~ ^[0-9]{1,5}(-[0-9]{1,5})?$ ]] || { log_error "无效的端口"; return 1; }
@@ -277,7 +285,8 @@ apply_service_port() {
     fi
     if systemctl is-active --quiet "$SERVICE_NAME"; then active=1; fi
     if subscription_tool port "$CONFIG_PATH" "$desired" &&
-       systemctl restart "$SERVICE_NAME" &&
+       python3 "$SCRIPTS_DIR/users.py" check "$CONFIG_PATH" "$SERVICE_NAME" &&
+       { restart_attempted=1; systemctl restart "$SERVICE_NAME"; } &&
        wait_hy2_listener "$desired"; then
         allow_service_port "$desired" udp || true
         if ! refresh_subscriptions; then
@@ -288,7 +297,9 @@ apply_service_port() {
         cp -p "$snapshot/config.yaml" "$CONFIG_PATH"
         if [[ -f "$snapshot/hopping" ]]; then cp -p "$snapshot/hopping" "$legacy"; fi
         if (( removed )); then iptables -t nat -A PREROUTING "${legacy_rule[@]}" || log_error "旧跳跃规则恢复失败"; fi
-        if (( active )); then systemctl restart "$SERVICE_NAME" || log_error "恢复旧配置后重启失败"; fi
+        if (( active && restart_attempted )); then
+            systemctl restart "$SERVICE_NAME" || log_error "恢复旧配置后重启失败"
+        fi
         log_error "修改失败，已尝试恢复原配置。可用 journalctl -u $SERVICE_NAME 查看日志"
     fi
     rm -rf "$snapshot"
@@ -2584,7 +2595,7 @@ uninstall_everything() {
     # 7. 删除管理脚本
     log_info "步骤 7/7: 删除管理脚本..."
     rm -f /usr/local/bin/hy2-manager 2>/dev/null
-    rm -f /usr/local/bin/s-hy2 2>/dev/null
+    rm -f /usr/local/bin/s-hy2 /usr/local/bin/kite 2>/dev/null
     
     # 删除安装目录
     if [[ -d "/opt/s-hy2" ]]; then
@@ -2723,7 +2734,7 @@ main() {
             6) system_maintenance || true ;;
             7) python3 "$SCRIPTS_DIR/users.py" menu "$CONFIG_PATH" "$SERVICE_NAME" || wait_for_user ;;
             0)
-                echo -e "${GREEN}感谢使用 Hysteria2 配置管理脚本!${NC}"
+                echo -e "${GREEN}感谢使用 Kite!${NC}"
                 exit 0
                 ;;
         esac

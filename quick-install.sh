@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Hysteria2 配置管理脚本一键安装脚本
+# Kite 一键安装脚本
 # 使用方法: curl -fsSL https://raw.githubusercontent.com/Xiaofei-Z/s-hy2/main/quick-install.sh | sudo bash
 # 调试模式: curl -fsSL https://raw.githubusercontent.com/Xiaofei-Z/s-hy2/main/quick-install.sh | sudo bash -s -- --debug
 
@@ -51,7 +51,7 @@ RAW_URL="https://raw.githubusercontent.com/Xiaofei-Z/s-hy2/main"
 print_header() {
     clear
     echo -e "${CYAN}================================================${NC}"
-    echo -e "${CYAN}    Hysteria2 配置管理脚本一键安装${NC}"
+    echo -e "${CYAN}    Kite 一键安装${NC}"
     echo -e "${CYAN}================================================${NC}"
     echo ""
 }
@@ -229,10 +229,11 @@ create_symlink() {
 
     # 创建符号链接到 /usr/local/bin
     if ln -sf "$INSTALL_DIR/hy2-manager.sh" "$BIN_DIR/hy2-manager" && \
-       ln -sf "$INSTALL_DIR/hy2-manager.sh" "$BIN_DIR/s-hy2"; then
+       ln -sf "$INSTALL_DIR/hy2-manager.sh" "$BIN_DIR/s-hy2" &&
+       ln -sf "$INSTALL_DIR/hy2-manager.sh" "$BIN_DIR/kite"; then
         echo -e "${GREEN}已创建命令行快捷方式:${NC}"
         echo "  hy2-manager"
-        echo "  s-hy2"
+        echo "  kite"
         return 0
     else
         echo -e "${RED}创建快捷方式失败${NC}"
@@ -253,7 +254,7 @@ create_desktop_shortcut() {
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=S-Hy2 Manager
+Name=Kite
 Comment=Hysteria2 配置管理工具
 Exec=sudo $INSTALL_DIR/hy2-manager.sh
 Icon=network-server
@@ -273,15 +274,15 @@ EOF
 show_completion() {
     echo ""
     echo -e "${CYAN}================================================${NC}"
-    echo -e "${CYAN}    Hysteria2 配置管理脚本安装完成!${NC}"
+    echo -e "${CYAN}    Kite 安装完成!${NC}"
     echo -e "${CYAN}================================================${NC}"
     echo ""
     echo -e "${GREEN}安装位置:${NC} $INSTALL_DIR"
-    echo -e "${GREEN}命令快捷方式:${NC} s-hy2, hy2-manager"
+    echo -e "${GREEN}命令快捷方式:${NC} kite"
     echo ""
     echo -e "${YELLOW}使用方法:${NC}"
     echo "  方式1: 快捷命令 (推荐)"
-    echo "    sudo s-hy2"
+    echo "    sudo kite"
     echo ""
     echo "  方式2: 完整命令"
     echo "    sudo hy2-manager"
@@ -300,12 +301,11 @@ show_completion() {
     echo "  ✓ 部署后安全检查"
     echo ""
     echo -e "${YELLOW}快速开始:${NC}"
-    echo "1. 运行: sudo s-hy2"
-    echo "2. 选择 '1. 安装 Hysteria2'"
-    echo "3. 选择 '2. 一键快速配置'"
-    echo "4. 选择 '7. 节点信息' 查看连接信息"
+    echo "1. 运行: sudo kite"
+    echo "2. 选择 '1. 安装与首次配置'"
+    echo "3. 选择 '2. 查看订阅链接' 或 '7. 用户管理'"
     echo ""
-    echo -e "${BLUE}现在可以运行 'sudo s-hy2' 开始使用!${NC}"
+    echo -e "${BLUE}现在可以运行 'sudo kite' 开始使用!${NC}"
     echo ""
 }
 
@@ -338,7 +338,7 @@ uninstall() {
     
     # 删除符号链接
     rm -f "$BIN_DIR/hy2-manager"
-    rm -f "$BIN_DIR/s-hy2"
+    rm -f "$BIN_DIR/s-hy2" "$BIN_DIR/kite"
     
     # 删除安装目录
     rm -rf "$INSTALL_DIR"
@@ -380,15 +380,30 @@ main() {
         exit 0
     fi
 
+    if [[ "${1:-}" == --update ]]; then
+        check_root || return 1
+        if [[ ! -f "$LOCAL_SOURCE/scripts/users.py" || ! -f "$INSTALL_DIR/hy2-manager.sh" ]]; then
+            echo "请在 Kite 源码目录执行更新，VPS 上需有现有安装。"
+            return 1
+        fi
+        download_scripts && create_symlink || return 1
+        if [[ -f /var/lib/s-hy2-sub/web.json && -f /etc/hysteria/config.yaml ]]; then
+            python3 "$INSTALL_DIR/scripts/subscription.py" refresh /etc/hysteria/config.yaml ||
+                echo "脚本已更新，订阅刷新失败，请在 Kite 中重试。"
+        fi
+        echo "Kite 已更新。运行 sudo kite 打开管理菜单。"
+        return 0
+    fi
+
     print_header
 
-    echo -e "${YELLOW}即将安装 Hysteria2 配置管理脚本${NC}"
+    echo -e "${YELLOW}即将安装 Kite${NC}"
     echo ""
     echo -e "${BLUE}此脚本将会:${NC}"
     echo "• 检测系统环境"
     echo "• 安装必要依赖"
     echo "• 下载脚本文件"
-    echo "• 创建快捷命令 's-hy2'"
+    echo "• 创建快捷命令 'kite'"
     echo "• 设置执行权限"
     echo ""
 
