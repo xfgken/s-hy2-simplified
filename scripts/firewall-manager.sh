@@ -139,22 +139,15 @@ detect_firewall() {
 
 # 获取 Hysteria2 端口
 get_hysteria_port() {
-    if [[ -f "/etc/hysteria/config.yaml" ]]; then
-        # 从配置文件提取端口
-        HYSTERIA_PORT=$(grep -E "^\s*listen:" /etc/hysteria/config.yaml | awk -F':' '{print $NF}' | tr -d ' ' | head -1)
-
-        # 如果没有找到端口，使用默认值
-        if [[ -z "$HYSTERIA_PORT" ]]; then
-            HYSTERIA_PORT="443"
-        fi
+    if declare -F subscription_tool >/dev/null; then
+        HYSTERIA_PORT=$(subscription_tool listen-spec "${CONFIG_PATH:-/etc/hysteria/config.yaml}" 2>/dev/null) || HYSTERIA_PORT=443
     else
-        HYSTERIA_PORT="443"
+        HYSTERIA_PORT=$(sed -nE 's/^[[:space:]]*listen:.*:([0-9]+(-[0-9]+)?).*/\1/p' /etc/hysteria/config.yaml 2>/dev/null | head -1)
+        HYSTERIA_PORT=${HYSTERIA_PORT:-443}
     fi
-
     log_info "Hysteria2 端口: $HYSTERIA_PORT"
 }
 
-# 显示防火墙管理菜单
 show_firewall_menu() {
     clear
     echo -e "${CYAN}=== Hysteria2 防火墙管理 ===${NC}"
@@ -435,6 +428,11 @@ open_custom_port() {
 # 开放 Hysteria2 端口（自动）
 open_hysteria_port() {
     log_info "开放 Hysteria2 端口: $HYSTERIA_PORT"
+    if declare -F allow_service_port >/dev/null; then
+        allow_service_port "$HYSTERIA_PORT" udp || true
+        wait_for_user
+        return
+    fi
 
     case $DETECTED_FIREWALL in
         $FW_FIREWALLD)
