@@ -43,6 +43,7 @@ log_error() {
 SCRIPT_NAME="s-hy2"
 INSTALL_DIR="/opt/$SCRIPT_NAME"
 BIN_DIR="/usr/local/bin"
+LOCAL_SOURCE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_URL="https://github.com/Xiaofei-Z/s-hy2"
 RAW_URL="https://raw.githubusercontent.com/Xiaofei-Z/s-hy2/main"
 
@@ -90,19 +91,19 @@ install_dependencies() {
                 echo -e "${YELLOW}警告: 软件包列表更新失败，继续安装...${NC}"
             fi
             echo "安装依赖包..."
-            if ! apt install -y curl wget git openssl net-tools iptables; then
+            if ! apt install -y curl wget git openssl net-tools iptables python3-yaml; then
                 echo -e "${YELLOW}警告: 部分依赖安装失败，继续执行...${NC}"
             fi
             ;;
         centos|rhel|fedora)
             if command -v dnf &> /dev/null; then
                 echo "使用 dnf 安装依赖..."
-                if ! dnf install -y curl wget git openssl net-tools iptables; then
+                if ! dnf install -y curl wget git openssl net-tools iptables python3-pyyaml; then
                     echo -e "${YELLOW}警告: 部分依赖安装失败，继续执行...${NC}"
                 fi
             else
                 echo "使用 yum 安装依赖..."
-                if ! yum install -y curl wget git openssl net-tools iptables; then
+                if ! yum install -y curl wget git openssl net-tools iptables python3-pyyaml; then
                     echo -e "${YELLOW}警告: 部分依赖安装失败，继续执行...${NC}"
                 fi
             fi
@@ -137,6 +138,14 @@ download_scripts() {
     if ! mkdir -p "$INSTALL_DIR" "$INSTALL_DIR/scripts" "$INSTALL_DIR/templates"; then
         echo -e "${RED}错误: 无法创建安装目录${NC}"
         exit 1
+    fi
+
+    if [[ -f "$LOCAL_SOURCE/scripts/subscription.py" ]]; then
+        if [[ "$LOCAL_SOURCE" != "$INSTALL_DIR" ]]; then
+            cp -R "$LOCAL_SOURCE"/{hy2-manager.sh,install.sh,scripts,templates,config} "$INSTALL_DIR/" || return 1
+        fi
+        chmod +x "$INSTALL_DIR/hy2-manager.sh"
+        return
     fi
 
     cd "$INSTALL_DIR" || {
@@ -416,6 +425,9 @@ main() {
     create_desktop_shortcut  # 桌面快捷方式失败不影响安装
 
     show_completion
+    if [[ -t 0 && -f "$INSTALL_DIR/scripts/subscription.py" ]]; then
+        bash "$INSTALL_DIR/hy2-manager.sh" --setup
+    fi
 }
 
 # 运行主函数

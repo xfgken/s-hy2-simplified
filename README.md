@@ -1,116 +1,26 @@
-# S-Hy2 Manager
+# S-Hy2 精简管理版
 
-<div align="center">
+基于 [Xiaofei-Z/s-hy2](https://github.com/Xiaofei-Z/s-hy2) 的 `e6ee7b3`。沿用原项目的 Bash 管理菜单和颜色，由官方 Hysteria 2 核心转发。
 
- Hysteria2 代理服务器部署和管理的 Shell 脚本工具
+## 安装
 
-[快速开始](#快速安装)  • [功能特性](#功能特色) • [客户端支持](#客户端支持) • [更新日志](#更新日志)
+解压源码包，在解压目录执行：
 
-</div>
-
-## 功能特色
-
-- 🚀 **一键部署** - 自动安装和配置 Hysteria2 服务，智能检测系统环境
-- ⚙️ **配置管理** - 支持快速配置、手动配置、修改端口、密码及协议参数
-- 🔐 **证书管理** - 自动 ACME 证书申请、自签名证书生成、自定义证书上传
-- 🔀 **端口跳跃** - 支持配置端口跳跃规则，提高抗封锁能力 (Port Hopping)
-- 🌐 **出站规则** - 支持 Direct、SOCKS5、HTTP 代理模式，智能分流
-- 🛡️ **防火墙管理** - 自动检测和配置防火墙规则 (ufw, firewalld, iptables)
-- 📱 **订阅管理** - 生成 Hysteria2 原生链接、Clash、SingBox (移动/PC) 等多种订阅格式
-- 🌍 **Web订阅** - 自动配置 Nginx 托管订阅文件，支持 HTTP 在线获取订阅
-
-## 快速安装
-
-### 一键安装 (推荐)
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Xiaofei-Z/s-hy2/main/quick-install.sh | sudo bash
-sudo s-hy2
+sudo bash quick-install.sh
 ```
 
-### 手动安装
-```bash
-git clone https://github.com/Xiaofei-Z/s-hy2.git
-cd s-hy2
-chmod +x hy2-manager.sh scripts/*.sh
-sudo ./hy2-manager.sh
-```
+脚本会补齐依赖，把管理器安装到 `/opt/s-hy2`，并在有交互终端时进入安装向导。之后运行 `sudo s-hy2`。已有 VPS 若在使用原版脚本或不同的订阅分发器，请先核对正在占用的 TCP 端口。
 
-## 系统要求
+首次向导要求选择服务器公网 IP 或域名，填入 HY2 UDP 端口，选择 HTTP 或 HTTPS 订阅。默认 HY2 UDP 443，HTTP TCP 8080，HTTPS TCP 8443。已有 HY2 服务沿用当前配置和证书。首次新建 HY2 配置时，会复用已有自签证书，或创建有效期 36,500 天的证书。
 
-- **操作系统**: Ubuntu 18.04+ / Debian 9+ / CentOS 7+ / Fedora / RHEL 7+
-- **权限**: 需要 root 或 sudo 权限
-- **依赖**: curl, wget, git, openssl, systemd
-- **可选**: Nginx (用于托管订阅文件，脚本可自动安装)
+HTTPS 订阅可以填写自己的证书链和私钥，或输入 `self` 生成一张独立的自签证书。客户端必须信任订阅网站的证书。两套证书互相独立。HTTP 订阅响应含节点密码，线上日常使用建议使用可信 HTTPS。
 
-## 客户端支持
+## 管理
 
-脚本生成的订阅和配置支持以下客户端：
+- **查看订阅链接**：输出官方格式的 HY2 直连，以及一个固定路径的 Clash Meta / Mihomo URL。
+- **端口管理**：支持单 UDP 监听端口，也支持 Hysteria 2 原生跳跃范围。端口范围的首端口为实际监听端口。启用跳跃端口后，支持该格式的客户端需要更新节点。Clash 使用同一个订阅地址刷新即可。
+- **服务管理、防火墙管理、系统维护**：保留常用启停、日志、防火墙、证书、卸载及 BBR 入口。脚本更新入口可以查看原项目版本，安装器可更新官方核心。此定制版通过本地源码包升级。
+- 配置和更改端口时，按实际协议尝试写入系统防火墙，并显示成功或失败。启用了云防火墙时，需要在提供商面板同步放行。旧规则和现有 SSH 防火墙设置由管理员管理。直接使用 nftables 运行时规则或没有持久化工具的 iptables 时，按系统配置保存规则后才能跨重启保留。
 
-### 🖥️ 桌面端
-- **Clash Verge Rev** (推荐) - Windows / macOS / Linux
-- **SingBox** 官方客户端 - Windows / macOS / Linux
-- **Clash Meta (ClashX Pro)** - macOS
-- **v2rayN** - Windows
-- **NekoRay / NekoBox** - Windows / Linux
-
-### 📱 移动端
-- **Android**: v2rayNG (推荐), NekoBox, SingBox, Hiddify Next
-- **iOS**: ShadowRocket (推荐), Stash, QuantumultX, Loon
-
-## 更新日志
-
-### v1.1.2 (2025-10-01)
-**🐛 问题修复**
-- 修复安装 Hysteria2 异常报错问题
-
-### v1.1.1 (2024-10-01)
-**🐛 问题修复**
-- 修复安装 Hysteria2 模块时脚本路径异常问题
-- 修复出站规则删除配置文件规则时闪退问题
-- 修复规则匹配逻辑，支持带引号和不带引号的规则名
-
-**✨ 功能优化**
-- 优化伪装域名优选策略，添加 DNS 解析有效性判断
-- 优化出站规则状态检查逻辑，统一状态判断函数
-- 优化规则来源检测，使用关联数组提升准确性
-
-### v1.1.0 (2024-09-29)
-**🚀 主要更新**
-- 新增智能出站规则管理
-- 新增防火墙自动检测和管理
-- 完善端口跳跃配置功能
-
-### v1.0.0 (2024-08-01)
-- 初始版本发布
-- 基础 Hysteria2 部署功能
-
-## 贡献指南
-
-### 如何贡献
-1. Fork 这个项目
-2. 创建功能分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 创建 Pull Request
-
-## 获取帮助
-
-**问题反馈**
-- 🐛 [提交 Bug](https://github.com/Xiaofei-Z/s-hy2/issues/new?template=bug_report.md)
-- 💡 [功能建议](https://github.com/Xiaofei-Z/s-hy2/issues/new?template=feature_request.md)
-
-## 致谢
-
-感谢以下项目和贡献者：
-- [Hysteria](https://hysteria.network/) - 提供优秀的代理协议
-
-<div align="center">
-
-**⭐ 如果这个项目对你有帮助，请给个 Star ⭐**
-
-[![GitHub Stars](https://img.shields.io/github/stars/Xiaofei-Z/s-hy2?style=for-the-badge)](https://github.com/Xiaofei-Z/s-hy2/stargazers)
-[![GitHub Forks](https://img.shields.io/github/forks/Xiaofei-Z/s-hy2?style=for-the-badge)](https://github.com/Xiaofei-Z/s-hy2/network/members)
-
-[报告问题](https://github.com/Xiaofei-Z/s-hy2/issues) • [提交建议](https://github.com/Xiaofei-Z/s-hy2/discussions) • [参与贡献](#贡献指南)
-
-</div>
+Clash 订阅默认是规则模式，策略组 **Hysteria2** 只提供 **VPS** 和 **直连**。局域网和中国大陆按原项目规则直连，原有拦截规则仍直接生效。生成配置与订阅 URL 保存在 `/var/lib/s-hy2-sub`。

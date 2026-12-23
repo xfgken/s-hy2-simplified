@@ -115,6 +115,7 @@ check_script_integrity() {
         "service.sh"
         "domain-test.sh"
         "node-info.sh"
+        "subscription.py"
         "sys-opt.sh"
         "update.sh"
     )
@@ -149,23 +150,170 @@ print_header() {
 print_menu() {
     echo -e "${YELLOW}请选择操作:${NC}"
     echo ""
-    echo -e "${GREEN} 1.${NC} 安装 Hysteria2"
-    echo -e "${GREEN} 2.${NC} 快速配置"
-    echo -e "${GREEN} 3.${NC} 手动配置"
-    echo -e "${GREEN} 4.${NC} 修改配置"
-    echo -e "${GREEN} 5.${NC} 域名管理"
-    echo -e "${GREEN} 6.${NC} 证书管理"
-    echo -e "${GREEN} 7.${NC} 服务管理"
-    echo -e "${GREEN} 8.${NC} 订阅链接"
-    echo -e "${CYAN} 9.${NC} 出站规则"  # 新增
-    echo -e "${CYAN}10.${NC} 防火墙管理"    # 新增
-    echo -e "${GREEN}11.${NC} 卸载服务"
-    echo -e "${GREEN}12.${NC} 关于脚本"
-    echo -e "${CYAN}13.${NC} 系统性能优化 (BBR)"
-    echo -e "${CYAN}14.${NC} 检查脚本更新"
+    echo -e "${GREEN} 1.${NC} 安装与首次配置"
+    echo -e "${GREEN} 2.${NC} 查看订阅链接"
+    echo -e "${GREEN} 3.${NC} 端口管理"
+    echo -e "${GREEN} 4.${NC} 服务管理"
+    echo -e "${CYAN} 5.${NC} 防火墙管理"
+    echo -e "${CYAN} 6.${NC} 系统维护"
     echo -e "${RED} 0.${NC} 退出"
     echo ""
-    echo -n -e "${BLUE}请输入选项 [0-14]: ${NC}"
+    echo -n -e "${BLUE}请输入选项 [0-6]: ${NC}"
+}
+
+system_maintenance() {
+    local item
+    echo -e "${CYAN}=== 系统维护 ===${NC}"
+    echo -e "${GREEN}1.${NC} 修改订阅地址或 HTTPS 证书"
+    echo -e "${GREEN}2.${NC} 域名管理"
+    echo -e "${GREEN}3.${NC} 证书管理"
+    echo -e "${GREEN}4.${NC} 更新 Hysteria2 核心"
+    echo -e "${GREEN}5.${NC} 检查原项目版本"
+    echo -e "${GREEN}6.${NC} 卸载服务"
+    echo -e "${GREEN}7.${NC} 系统性能优化 (BBR)"
+    echo -e "${RED}0.${NC} 返回"
+    read -r -p "请选择：" item || return 0
+    case "$item" in
+        1) if configure_subscription; then cat /var/lib/s-hy2-sub/links.txt; fi; wait_for_user ;;
+        2) domain_management ;;
+        3) certificate_management ;;
+        4) if safe_source_script "$SCRIPT_DIR/install.sh" "安装脚本"; then
+               if install_hysteria2_binary; then systemctl restart "$SERVICE_NAME" || log_error "核心更新后重启失败"; fi
+           fi
+           wait_for_user ;;
+        5) if safe_source_script "$SCRIPTS_DIR/update.sh" "更新模块"; then
+               log_info "本地版本: $(get_local_version)"
+               log_info "原项目版本: $(get_remote_version)"
+           fi
+           wait_for_user ;;
+        6) uninstall_hysteria ;;
+        7) if safe_source_script "$SCRIPTS_DIR/sys-opt.sh" "系统优化脚本"; then sys_optimization_menu; fi ;;
+    esac
+}
+
+wait_hy2_listener() {
+    local port="${1%%-*}" attempt
+    for attempt in 1 2 3 4 5; do
+        if systemctl is-active --quiet "$SERVICE_NAME" &&
+           [[ -n "$(ss -H -lun "sport = :$port" 2>/dev/null)" ]]; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
+first_setup() {
+    local was_installed=0 chosen files
+    if check_hysteria_installed; then
+        was_installed=1
+    fi
+    safe_source_script "$SCRIPT_DIR/install.sh" "安装脚本" || return 1
+    if (( ! was_installed )); then
+        install_hysteria2 || return 1
+    fi
+    configure_web_server_and_subscription || return 1
+
+    if (( ! was_installed )) || [[ ! -f "$CONFIG_PATH" ]]; then
+        read -r -p "HY2 UDP 端口 [443]：" chosen || return 1
+        chosen=${chosen:-443}
+        files=$(subscription_tool initial "$CONFIG_PATH" "$chosen") || return 1
+        if id hysteria >/dev/null 2>&1; then
+            local cert key
+            cert=${files%%$'\n'*}
+            key=${files#*$'\n'}
+            chown hysteria:hysteria "$CONFIG_PATH" "$cert" "$key" || return 1
+        fi
+    else
+        chosen=$(subscription_tool listen-spec "$CONFIG_PATH") || return 1
+    fi
+    allow_service_port "$chosen" udp || true
+    if ! systemctl enable --now "$SERVICE_NAME" || ! wait_hy2_listener "$chosen"; then
+        log_error "HY2 未监听 UDP ${chosen%%-*}。可用 journalctl -u $SERVICE_NAME 查看日志。"
+        return 1
+    fi
+    configure_subscription || return 1
+    cat /var/lib/s-hy2-sub/links.txt
+    wait_for_user
+}
+
+# Legacy REDIRECT rules are read as data and matched to this service only.
+legacy_hopping_rule() {
+    local file="$1" interface start end target
+    interface=$(sed -n 's/^INTERFACE=//p' "$file")
+    start=$(sed -n 's/^START_PORT=//p' "$file")
+    end=$(sed -n 's/^END_PORT=//p' "$file")
+    target=$(sed -n 's/^TARGET_PORT=//p' "$file")
+    [[ "$interface" =~ ^[A-Za-z0-9_.:@-]+$ && "$start:$end:$target" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]] || return 1
+    legacy_rule=(-i "$interface" -p udp --dport "$start:$end" -j REDIRECT --to-ports "$target")
+}
+
+apply_service_port() {
+    local desired="$1" snapshot legacy="$CONFIG_PATH" removed=0 active=0
+    local -a legacy_rule=()
+    legacy="${legacy%/*}/port-hopping.conf"
+    [[ "$desired" =~ ^[0-9]{1,5}(-[0-9]{1,5})?$ ]] || { log_error "无效的端口"; return 1; }
+    snapshot=$(mktemp -d) || return 1
+    cp -p "$CONFIG_PATH" "$snapshot/config.yaml" || { rm -rf "$snapshot"; return 1; }
+    if [[ -f "$legacy" ]]; then
+        if ! legacy_hopping_rule "$legacy" || ! cp -p "$legacy" "$snapshot/hopping"; then
+            log_error "旧端口跳跃配置无法读取，请先用原防火墙菜单处理"
+            rm -rf "$snapshot"
+            return 1
+        fi
+        if iptables -t nat -C PREROUTING "${legacy_rule[@]}" 2>/dev/null; then
+            if ! iptables -t nat -D PREROUTING "${legacy_rule[@]}"; then
+                rm -rf "$snapshot"
+                return 1
+            fi
+            removed=1
+        fi
+        if ! rm "$legacy"; then
+            if (( removed )); then iptables -t nat -A PREROUTING "${legacy_rule[@]}"; fi
+            rm -rf "$snapshot"
+            return 1
+        fi
+    fi
+    if systemctl is-active --quiet "$SERVICE_NAME"; then active=1; fi
+    if subscription_tool port "$CONFIG_PATH" "$desired" &&
+       systemctl restart "$SERVICE_NAME" &&
+       wait_hy2_listener "$desired"; then
+        allow_service_port "$desired" udp || true
+        if ! refresh_subscriptions; then
+            log_warn "服务端口已更新，订阅写入失败，请重试查看订阅"
+        fi
+        log_success "当前 HY2 UDP 端口：$desired"
+    else
+        cp -p "$snapshot/config.yaml" "$CONFIG_PATH"
+        if [[ -f "$snapshot/hopping" ]]; then cp -p "$snapshot/hopping" "$legacy"; fi
+        if (( removed )); then iptables -t nat -A PREROUTING "${legacy_rule[@]}" || log_error "旧跳跃规则恢复失败"; fi
+        if (( active )); then systemctl restart "$SERVICE_NAME" || log_error "恢复旧配置后重启失败"; fi
+        log_error "修改失败，已尝试恢复原配置。可用 journalctl -u $SERVICE_NAME 查看日志"
+    fi
+    rm -rf "$snapshot"
+}
+
+port_management() {
+    local current option desired
+    current=$(subscription_tool listen-spec "$CONFIG_PATH") || { wait_for_user; return 0; }
+    echo -e "${CYAN}=== 端口管理 ===${NC}"
+    echo "当前监听：$current/udp"
+    echo -e "${GREEN}1.${NC} 设置单端口（关闭端口跳跃）"
+    echo -e "${GREEN}2.${NC} 启用或修改端口跳跃"
+    echo -e "${RED}0.${NC} 返回"
+    read -r -p "请选择：" option || return 0
+    case "$option" in
+        1) read -r -p "UDP 端口 [${current%%-*}]：" desired || return 0
+           desired=${desired:-${current%%-*}}
+           [[ "$desired" != *-* ]] || { log_error "请输入单个端口"; wait_for_user; return 0; } ;;
+        2) echo "范围内的第一个端口会作为监听端口。"
+           read -r -p "UDP 范围 [20000-20100]：" desired || return 0
+           desired=${desired:-20000-20100}
+           [[ "$desired" == *-* ]] || { log_error "请输入端口范围"; wait_for_user; return 0; } ;;
+        *) return 0 ;;
+    esac
+    apply_service_port "$desired" || true
+    wait_for_user
 }
 
 # 检查 Hysteria2 是否已安装
@@ -2544,38 +2692,22 @@ main() {
         show_status
         print_menu
         
-        read -r choice
+        read -r choice || break
         
         # 输入验证
-        if ! validate_input "$choice" 0 14; then
-            log_error "请输入 0-14 之间的数字"
+        if ! validate_input "$choice" 0 6; then
+            log_error "请输入 0-6 之间的数字"
             sleep 2
             continue
         fi
-        
+
         case $choice in
-            1) install_hysteria ;;
-            2) quick_config ;;
-            3) manual_config ;;
-            4) config_management ;;
-            5) domain_management ;;
-            6) certificate_management ;;
-            7) manage_service ;;
-            8) show_node_info ;;
-            9) manage_outbound ;;
-            10) manage_firewall ;;
-            11) uninstall_hysteria ;;
-            12) about_script ;;
-            13)
-                if safe_source_script "$SCRIPTS_DIR/sys-opt.sh" "系统优化脚本"; then
-                    sys_optimization_menu
-                fi
-                ;;
-            14)
-                if safe_source_script "$SCRIPTS_DIR/update.sh" "更新模块"; then
-                    update_menu
-                fi
-                ;;
+            1) first_setup || { log_error "安装或配置失败"; wait_for_user; } ;;
+            2) show_node_info || true ;;
+            3) port_management || true ;;
+            4) manage_service || true ;;
+            5) manage_firewall || true ;;
+            6) system_maintenance || true ;;
             0)
                 echo -e "${GREEN}感谢使用 Hysteria2 配置管理脚本!${NC}"
                 exit 0
@@ -2619,10 +2751,16 @@ init_script() {
 
     # 加载新功能模块
     load_new_modules
+    safe_source_script "$SCRIPTS_DIR/node-info.sh" "订阅模块" || exit 1
 }
 
 # 运行主程序
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     init_script
-    main "$@"
+    if [[ "${1:-}" == --setup ]]; then
+        check_root
+        first_setup
+    else
+        main "$@"
+    fi
 fi
