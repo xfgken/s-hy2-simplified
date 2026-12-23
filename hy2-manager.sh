@@ -156,9 +156,10 @@ print_menu() {
     echo -e "${GREEN} 4.${NC} 服务管理"
     echo -e "${CYAN} 5.${NC} 防火墙管理"
     echo -e "${CYAN} 6.${NC} 系统维护"
+    echo -e "${GREEN} 7.${NC} 用户管理"
     echo -e "${RED} 0.${NC} 退出"
     echo ""
-    echo -n -e "${BLUE}请输入选项 [0-6]: ${NC}"
+    echo -n -e "${BLUE}请输入选项 [0-7]: ${NC}"
 }
 
 system_maintenance() {
@@ -2319,6 +2320,15 @@ uninstall_hysteria() {
     wait_for_user
 }
 
+stop_user_traffic_collector() {
+    if [[ -f /etc/systemd/system/s-hy2-traffic.timer ]]; then
+        systemctl disable --now s-hy2-traffic.timer || return 1
+        systemctl stop s-hy2-traffic.service || return 1
+        rm -f /etc/systemd/system/s-hy2-traffic.{timer,service} || return 1
+        systemctl daemon-reload
+    fi
+}
+
 # 选项1: 卸载hy2及其相关配置文件
 uninstall_hy2_and_config() {
     echo ""
@@ -2340,6 +2350,7 @@ uninstall_hy2_and_config() {
     fi
     
     log_info "开始卸载 Hysteria2..."
+    stop_user_traffic_collector || log_warn "未能停止用户流量统计"
     
     # 1. 清理端口跳跃规则
     log_info "步骤 1/5: 清理端口跳跃规则..."
@@ -2414,6 +2425,7 @@ uninstall_all_dependencies() {
     fi
     
     log_info "开始卸载所有依赖..."
+    stop_user_traffic_collector || log_warn "未能停止用户流量统计"
     
     # 1. 先执行基本的 hy2 卸载
     log_info "步骤 1/4: 卸载 Hysteria2..."
@@ -2509,6 +2521,7 @@ uninstall_everything() {
     fi
     
     log_info "开始完全卸载..."
+    stop_user_traffic_collector || log_warn "未能停止用户流量统计"
     
     # 1. 清理端口跳跃配置
     log_info "步骤 1/7: 清理端口跳跃配置..."
@@ -2695,8 +2708,8 @@ main() {
         read -r choice || break
         
         # 输入验证
-        if ! validate_input "$choice" 0 6; then
-            log_error "请输入 0-6 之间的数字"
+        if ! validate_input "$choice" 0 7; then
+            log_error "请输入 0-7 之间的数字"
             sleep 2
             continue
         fi
@@ -2708,6 +2721,7 @@ main() {
             4) manage_service || true ;;
             5) manage_firewall || true ;;
             6) system_maintenance || true ;;
+            7) python3 "$SCRIPTS_DIR/users.py" menu "$CONFIG_PATH" "$SERVICE_NAME" || wait_for_user ;;
             0)
                 echo -e "${GREEN}感谢使用 Hysteria2 配置管理脚本!${NC}"
                 exit 0
