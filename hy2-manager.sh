@@ -146,14 +146,14 @@ print_menu() {
     printf '\n%b菜单%b\n' "$YELLOW" "$NC"
     printf '%b%s%b %s\n' \
         "$CYAN" 1 "$NC" "安装与首次配置" \
-        "$CYAN" 2 "$NC" "查看订阅" \
+        "$CYAN" 2 "$NC" "查看订阅链接" \
         "$CYAN" 3 "$NC" "端口管理" \
         "$CYAN" 4 "$NC" "服务管理" \
         "$CYAN" 5 "$NC" "防火墙管理" \
         "$CYAN" 6 "$NC" "系统维护" \
         "$CYAN" 7 "$NC" "用户管理" \
         "$RED" 0 "$NC" "退出"
-    printf '%b选择 [0–7]%b ' "$BLUE" "$NC"
+    printf '%b请输入选项 [0–7]%b: ' "$BLUE" "$NC"
 }
 
 system_maintenance() {
@@ -200,7 +200,7 @@ first_setup() {
     safe_source_script "$SCRIPT_DIR/install.sh" "安装脚本" || return 1
     if (( ! was_installed )) || [[ ! -f "$CONFIG_PATH" ]]; then
         new_config=1
-        read -r -p "首个账号 HY2-（输入字母或数字）：" suffix || return 1
+        read -r -p "首个账号 Hysteria2-（输入字母或数字）：" suffix || return 1
         subscription_tool account "$suffix" >/dev/null || return 1
     fi
     if (( ! was_installed )); then
@@ -344,11 +344,11 @@ show_system_info() {
     server_ip=$(get_server_ip)
     server_domain=$(get_server_domain)
 
-    printf '地址 %s\n' "${server_ip:-未知}"
+    printf '服务器 IP: %s\n' "${server_ip:-未知}"
     if [[ -n "$server_domain" ]]; then
-        printf '域名 %s\n' "$server_domain"
+        printf '服务器域名: %s\n' "$server_domain"
     fi
-    printf '系统 %s\n' "$(get_system_info)"
+    printf '操作系统: %s\n' "$(get_system_info)"
 }
 
 # 获取系统信息
@@ -365,16 +365,16 @@ get_system_info() {
 show_status() {
     show_system_info
     if check_hysteria_installed; then
-        printf '核心 %b已安装%b\n' "$GREEN" "$NC"
-        printf '服务 '
+        printf 'Hysteria 2 核心: %b已安装%b\n' "$GREEN" "$NC"
+        printf '服务状态: '
         check_service_status || true
         if [[ -f "$CONFIG_PATH" ]]; then
-            printf '配置 %b存在%b\n' "$GREEN" "$NC"
+            printf '配置文件: %b存在%b\n' "$GREEN" "$NC"
         else
-            printf '配置 %b不存在%b\n' "$RED" "$NC"
+            printf '配置文件: %b不存在%b\n' "$RED" "$NC"
         fi
     else
-        printf '核心 %b未安装%b\n' "$RED" "$NC"
+        printf 'Hysteria 2 核心: %b未安装%b\n' "$RED" "$NC"
     fi
 }
 
