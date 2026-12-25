@@ -311,19 +311,20 @@ def check_access(path, service):
             raise ValueError(f"服务账号 {username} 无法读取 {filename}")
 
 
-def print_links(uri, url):
+def print_links(uri, url, account=None, index=None):
     columns = shutil.get_terminal_size().columns
     rule = "-" * min(42, max(1, columns - 1))
-    for label, link, color in (("Hysteria2 直连", uri, 36), ("Clash 订阅", url, 33)):
+    print(rule)
+    if account:
+        name = f"{index} | {account}" if index is not None else account
+        print(f"\033[1m{name}\033[0m")
         print(rule)
-        print(f"\033[{color}m{label}\033[0m")
-        print(rule)
-        print(link)
-        print()
+    print(f"\033[36mHysteria2 直连\033[0m\n{uri}")
+    print(f"\033[33mClash 订阅\033[0m\n{url}")
     print(rule)
 
 
-def print_default_links(path):
+def read_default_links(path):
     links = {}
     for line in path.read_text().splitlines():
         label, _, link = line.partition("  ")
@@ -331,7 +332,33 @@ def print_default_links(path):
             links["hy2"] = link
         elif label == "Clash 订阅":
             links["clash"] = link
-    print_links(links["hy2"], links["clash"])
+    return links["hy2"], links["clash"]
+
+
+def show_all_links(path):
+    with sub.locked("users.lock"):
+        _, config = read_config(path)
+        auth = config.get("auth") or {}
+        accounts = list(auth.get("userpass") or {}) if auth.get("type", "").lower() == "userpass" else []
+        settings = load_json(sub.STATE / sub.WEB_SETTINGS, None)
+        if settings is None:
+            raise ValueError("请先配置订阅地址")
+        if len(accounts) > 1 and "user_secret" not in settings:
+            sub.publish(path, settings, True)
+
+        uri, url = read_default_links(sub.STATE / "links.txt")
+        if not accounts:
+            print_links(uri, url, "共享密码")
+            return
+
+        for index, user in enumerate(accounts, 1):
+            if index > 1:
+                _, uri, _, url = sub.user_subscription(path, settings, user)
+                print()
+            label = sub.display_name(user)
+            if index == 1:
+                label += "（默认）"
+            print_links(uri, url, label, index)
 
 
 def show_links(path, user):
@@ -345,7 +372,7 @@ def show_links(path, user):
             return
         token, uri, payload, url = sub.user_subscription(path, settings, user)
         sub.save(sub.STATE / "users" / f"{token}.yaml", payload, 0o644)
-        print_links(uri, url)
+        print_links(uri, url, sub.display_name(user))
 
 
 def cell_width(text):
@@ -520,8 +547,10 @@ if __name__ == "__main__":
     try:
         action, config_file, name = sys.argv[1:]
         path = Path(config_file)
-        if action == "links":
-            print_default_links(path)
+        if action == "links-all":
+            show_all_links(path)
+        elif action == "links":
+            print_links(*read_default_links(path))
         elif action == "menu":
             menu(path, name)
         elif action == "check":

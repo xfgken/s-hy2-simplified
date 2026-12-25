@@ -106,7 +106,7 @@ configure_subscription() {
 }
 
 print_subscription_links() {
-    python3 "$SCRIPTS_DIR/users.py" links /var/lib/s-hy2-sub/links.txt "${SERVICE_NAME:-hysteria-server.service}"
+    python3 "$SCRIPTS_DIR/users.py" links-all "$CONFIG_PATH" "${SERVICE_NAME:-hysteria-server.service}"
 }
 
 display_node_info() {
