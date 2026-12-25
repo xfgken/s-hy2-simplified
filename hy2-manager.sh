@@ -136,17 +136,19 @@ check_script_integrity() {
     fi
 }
 
-# Compact text on very narrow terminals, a fixed wordmark otherwise.
+# Keep the character-art wordmark on one line per row.
 print_header() {
     kite_clear
-    if (( $(kite_columns) >= 29 )); then
+    if (( $(kite_columns) > 30 )); then
         printf '%b\033[1m' "$CYAN"
         cat <<'KITE'
-##  ##  ##   ##
-## ##        ##     ####
-####    ##  #####  ##  ##
-## ##   ##   ##    ######
-##  ##  ##    ###   #####
+K7   %v   2M     +i
+t8  #R    A4     e@
+X9 $N          C3&K7%    v2M+
+it8#R     A4     e@     X9  $N
+C3 &K     7%     v2    M+it8#R
+A4  e@    X9     $N    C3
+&K   7%   v2      M+i   t8#RA
 KITE
         printf '%bKite · Hysteria 2 服务管理\n' "$NC"
         kite_rule
