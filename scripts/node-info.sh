@@ -106,15 +106,7 @@ configure_subscription() {
 }
 
 print_subscription_links() {
-    local link
-    while IFS= read -r link; do
-        case "$link" in
-            "HY2 直连  "*|"Hysteria2 直连  "*)
-                printf '%bHysteria2 直连%b\n%s\n\n' "$CYAN" "$NC" "${link#*直连  }" ;;
-            "Clash 订阅  "*)
-                printf '%bClash 订阅%b\n%s\n' "$YELLOW" "$NC" "${link#*订阅  }" ;;
-        esac
-    done < /var/lib/s-hy2-sub/links.txt
+    python3 "$SCRIPTS_DIR/users.py" links /var/lib/s-hy2-sub/links.txt "${SERVICE_NAME:-hysteria-server.service}"
 }
 
 display_node_info() {

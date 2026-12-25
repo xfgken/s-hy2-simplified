@@ -231,7 +231,26 @@ def check_access(path, service):
 
 
 def print_links(uri, url):
-    print(f"\033[36mHysteria2 直连\033[0m\n{uri}\n\n\033[33mClash 订阅\033[0m\n{url}")
+    columns = shutil.get_terminal_size().columns
+    rule = "-" * min(42, max(1, columns - 1))
+    for label, link, color in (("Hysteria2 直连", uri, 36), ("Clash 订阅", url, 33)):
+        print(rule)
+        print(f"\033[{color}m{label}\033[0m")
+        print(rule)
+        print(link)
+        print()
+    print(rule)
+
+
+def print_default_links(path):
+    links = {}
+    for line in path.read_text().splitlines():
+        label, _, link = line.partition("  ")
+        if label in ("HY2 直连", "Hysteria2 直连"):
+            links["hy2"] = link
+        elif label == "Clash 订阅":
+            links["clash"] = link
+    print_links(links["hy2"], links["clash"])
 
 
 def show_links(path, user):
@@ -279,23 +298,49 @@ def account_rows(path, service, auth, keys, columns=80):
         rows.append("尚未启用流量统计，在线状态未知。")
     if online and set(online).difference(user.lower() for user in keys) and keys:
         rows.append("检测到未匹配当前账号的连接，请重新导入此页对应账号的链接。")
+    entries = []
     for index, user in enumerate(keys, 1):
         connections = online.get(user.lower(), 0) if online is not None else None
         status = "未知" if connections is None else (f"在线（{connections} 台）" if connections else "离线")
         counts = total.get(user.lower(), total.get(user, {}))
-        account = f"{index}. {sub.display_name(user)}"
-        upload = f"上传: {display_size(counts.get('tx', 0))}"
-        download = f"下载: {display_size(counts.get('rx', 0))}"
-        header = f"{account}  {status}"
-        traffic = f"  {upload}  {download}"
-        row = header + traffic
-        if cell_width(row) >= columns:
-            parts = [header] if cell_width(header) < columns else [account, f"  {status}"]
-            parts.extend([traffic] if cell_width(traffic) < columns else [f"  {upload}", f"  {download}"])
-        else:
-            parts = [row]
-        rows.extend(f"\033[32m{part}\033[0m" if connections else part for part in parts)
+        values = (str(index), sub.display_name(user), status,
+                  display_size(counts.get("tx", 0)), display_size(counts.get("rx", 0)))
+        entries.append((values, bool(connections)))
+    rows.extend(format_account_table(entries, columns))
     return rows
+
+
+def format_account_table(entries, columns):
+    if not entries:
+        return []
+    headings = ("编号", "账号", "状态", "上传", "下载")
+    gap = " | "
+    widths = [max(cell_width(title), *(cell_width(row[i]) for row, _ in entries))
+              for i, title in enumerate(headings)]
+    table_width = sum(widths) + len(gap) * (len(widths) - 1)
+
+    def colored(line, online):
+        return f"\033[32m{line}\033[0m" if online else line
+
+    if table_width < columns:
+        def cells(values):
+            padded = [value + " " * (width - cell_width(value)) for value, width in zip(values, widths)]
+            return gap.join(padded).rstrip()
+
+        rule = "-+-".join("-" * width for width in widths)
+        return [cells(headings), rule, *(colored(cells(row), online) for row, online in entries), rule]
+
+    lines = []
+    rule = "-" * min(36, max(1, columns - 1))
+    for (number, user, status, upload, download), online in entries:
+        lines.append(rule)
+        for label, value in zip(headings, (number, user, status, upload, download)):
+            line = f"{label}{gap}{value}"
+            if cell_width(line) >= columns:
+                lines.extend((colored(label, online), colored(value, online)))
+            else:
+                lines.append(colored(line, online))
+    return [*lines, rule]
 
 
 def choose_account(path, service, auth, keys):
@@ -374,7 +419,9 @@ if __name__ == "__main__":
     try:
         action, config_file, name = sys.argv[1:]
         path = Path(config_file)
-        if action == "menu":
+        if action == "links":
+            print_default_links(path)
+        elif action == "menu":
             menu(path, name)
         elif action == "check":
             check_access(path, name)
