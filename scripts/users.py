@@ -8,10 +8,12 @@ from pathlib import Path
 import re
 import secrets
 import select
+import shutil
 import subprocess
 import sys
 import termios
 import tty
+import unicodedata
 import time
 from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -245,7 +247,13 @@ def show_links(path, user):
     print_links(uri, url)
 
 
-def account_rows(path, service, auth, keys):
+def cell_width(text):
+    return sum(0 if unicodedata.combining(char) else
+               2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+               for char in text)
+
+
+def account_rows(path, service, auth, keys, columns=80):
     _, config = read_config(path)
     stats = config.get("trafficStats") or {}
     online = None
@@ -275,9 +283,18 @@ def account_rows(path, service, auth, keys):
         connections = online.get(user.lower(), 0) if online is not None else None
         status = "未知" if connections is None else (f"在线（{connections} 台）" if connections else "离线")
         counts = total.get(user.lower(), total.get(user, {}))
-        row = (f"{index}. {sub.display_name(user)}  {status}"
-               f"  上传: {display_size(counts.get('tx', 0))}  下载: {display_size(counts.get('rx', 0))}")
-        rows.append(f"\033[32m{row}\033[0m" if connections else row)
+        account = f"{index}. {sub.display_name(user)}"
+        upload = f"上传: {display_size(counts.get('tx', 0))}"
+        download = f"下载: {display_size(counts.get('rx', 0))}"
+        header = f"{account}  {status}"
+        traffic = f"  {upload}  {download}"
+        row = header + traffic
+        if cell_width(row) >= columns:
+            parts = [header] if cell_width(header) < columns else [account, f"  {status}"]
+            parts.extend([traffic] if cell_width(traffic) < columns else [f"  {upload}", f"  {download}"])
+        else:
+            parts = [row]
+        rows.extend(f"\033[32m{part}\033[0m" if connections else part for part in parts)
     return rows
 
 
@@ -294,8 +311,11 @@ def choose_account(path, service, auth, keys):
     try:
         tty.setcbreak(fd)
         while True:
-            rows = account_rows(path, service, auth, keys)
-            sys.stdout.write("\033[H\033[2J" + "\n".join([title, *rows, "", options, f"请选择：{selection}"]))
+            columns = shutil.get_terminal_size().columns
+            rows = account_rows(path, service, auth, keys, columns)
+            screen_title = title if columns >= 33 else "\033[36m用户管理 · 每秒刷新\033[0m"
+            screen_options = options if columns >= 50 else "\033[32mA. 新增账号\033[0m  0. 返回\n输入编号查看订阅"
+            sys.stdout.write("\033[H\033[2J" + "\n".join([screen_title, *rows, "", screen_options, f"请选择：{selection}"]))
             sys.stdout.flush()
             deadline = time.monotonic() + 1
             while select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
