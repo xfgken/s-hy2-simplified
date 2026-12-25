@@ -1,5 +1,7 @@
 """Generate the two subscriptions from the active Hysteria configuration."""
 
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import hmac
 import ipaddress
@@ -24,6 +26,14 @@ STATE = Path("/var/lib/s-hy2-sub")
 WEB_CONFIG = Path("/etc/nginx/conf.d/s-hy2-sub.conf")
 WEB_SETTINGS = "web.json"
 FIXED_SNI = "hy2.internal"
+
+
+@contextmanager
+def locked(name):
+    STATE.mkdir(mode=0o755, parents=True, exist_ok=True)
+    with (STATE / name).open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
 
 
 def require_port(value):
@@ -148,6 +158,11 @@ def build_initial(path, number, suffix):
 
 
 def user_token(settings, user):
+    replaced = settings.get("user_tokens", {}).get(user)
+    if replaced is not None:
+        if not re.fullmatch(r"[a-f0-9]{32}", replaced):
+            raise ValueError("无效的账号订阅令牌")
+        return replaced
     key = bytes.fromhex(settings["user_secret"])
     return hmac.new(key, user.encode(), hashlib.sha256).hexdigest()[:32]
 
@@ -279,15 +294,25 @@ def web_settings(host, scheme, web_port, cert="", key=""):
     elif scheme != "http":
         raise ValueError("订阅协议须为 http 或 https")
     settings = dict(host=host, scheme=scheme, port=require_port(web_port), cert=cert, key=key, token=token)
-    if "user_secret" in old:
-        settings["user_secret"] = old["user_secret"]
+    for key in ("user_secret", "user_tokens", "tokenized_default"):
+        if key in old:
+            settings[key] = old[key]
     return settings
+
+
+def default_profile(settings):
+    if settings.get("tokenized_default"):
+        token = settings["token"]
+        if not re.fullmatch(r"[a-f0-9]{32}", token):
+            raise ValueError("无效的订阅令牌")
+        return STATE / f"clash-{token}.yaml"
+    return STATE / "clash.yaml"
 
 
 def publish(config_path, settings, configure_web=False):
     host, port, scheme, token = (settings[key] for key in ("host", "port", "scheme", "token"))
     uri, payload = render(host, node_info(config_path))
-    profile_path = STATE / "clash.yaml"
+    profile_path = default_profile(settings)
     url = f"{scheme}://{authority(host, port)}/sub/clash-{token}.yaml"
     config = yaml.load(config_path.read_text(), Loader=yaml.BaseLoader)
     auth = config.get("auth") or {}
@@ -370,9 +395,11 @@ def main():
         print(json.loads((STATE / WEB_SETTINGS).read_text())["port"])
     elif action == "configure":
         config_path, host, scheme, port, *paths = args
-        publish(Path(config_path), web_settings(host_name(host), scheme, port, *paths), True)
+        with locked("users.lock"):
+            publish(Path(config_path), web_settings(host_name(host), scheme, port, *paths), True)
     elif action == "refresh":
-        publish(Path(args[0]), json.loads((STATE / WEB_SETTINGS).read_text()))
+        with locked("users.lock"):
+            publish(Path(args[0]), json.loads((STATE / WEB_SETTINGS).read_text()))
     else:
         raise ValueError("无效的订阅操作")
 

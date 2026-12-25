@@ -1,7 +1,5 @@
 """Manage native Hysteria accounts and checkpoint the core's traffic counters."""
 
-from contextlib import contextmanager
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -30,14 +28,6 @@ LEGACY_USER = "hy2-legacy"
 OPENER = build_opener(ProxyHandler({}))
 
 
-@contextmanager
-def locked(name):
-    sub.STATE.mkdir(mode=0o755, parents=True, exist_ok=True)
-    with (sub.STATE / name).open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        yield
-
-
 def read_config(path):
     # Preserve scalar values such as a legacy password of "yes" or "000123".
     raw = path.read_text()
@@ -51,16 +41,22 @@ def load_json(path, default):
     return json.loads(path.read_text()) if path.is_file() else default
 
 
-def api(settings, endpoint, timeout=0.4):
+def api(settings, endpoint, timeout=0.4, *, payload=None):
     address = settings.get("listen", "")
     bind, _, port = address.rpartition(":")
     ip = {"127.0.0.1": bind, "[::1]": bind, "": "127.0.0.1",
           "0.0.0.0": "127.0.0.1", "[::]": "[::1]"}.get(bind)
     if not ip or not settings.get("secret"):
         raise ValueError("统计接口必须可从本机访问并设置密钥")
-    req = Request(f"http://{ip}:{sub.require_port(port)}/{endpoint}",
-                  headers={"Authorization": settings["secret"]})
+    headers = {"Authorization": settings["secret"]}
+    body = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(payload).encode()
+    req = Request(f"http://{ip}:{sub.require_port(port)}/{endpoint}", data=body, headers=headers)
     with OPENER.open(req, timeout=timeout) as result:
+        if payload is not None:
+            return
         data = json.load(result)
     if not isinstance(data, dict):
         raise ValueError("统计接口返回的数据无效")
@@ -69,7 +65,7 @@ def api(settings, endpoint, timeout=0.4):
 
 def sample(settings, service, *, persist=True):
     history_path = sub.STATE / "traffic.json"
-    with locked("traffic.lock"):
+    with sub.locked("traffic.lock"):
         history = load_json(history_path, {})
         total = history.get("total", {})
         invocation = sub.run("systemctl", "show", "-p", "InvocationID", "--value", service,
@@ -160,7 +156,7 @@ WantedBy=timers.target
 
 def add_user(path, service, suffix, accept_migration):
     user = sub.account_name(suffix)
-    with locked("users.lock"):
+    with sub.locked("users.lock"):
         raw, config = read_config(path)
         auth = config.get("auth") or {}
         kind = auth.get("type", "").lower()
@@ -215,6 +211,91 @@ def add_user(path, service, suffix, accept_migration):
             raise
 
 
+def kick_user(path, user):
+    with sub.locked("users.lock"):
+        _, config = read_config(path)
+        auth = config.get("auth") or {}
+        if auth.get("type") != "userpass" or user not in (auth.get("userpass") or {}):
+            raise ValueError("找不到该账号")
+        stats = config.get("trafficStats")
+        if not stats:
+            raise ValueError("HY2 统计接口未配置，无法踢下线")
+        api(stats, "kick", timeout=3, payload=[user.lower()])
+
+
+def delete_user(path, service, user):
+    with sub.locked("users.lock"):
+        raw, config = read_config(path)
+        auth = config.get("auth") or {}
+        users = dict(auth.get("userpass") or {})
+        if auth.get("type") != "userpass" or user not in users:
+            raise ValueError("找不到该账号")
+        if len(users) == 1:
+            raise ValueError("这是最后一个账号，请先新增一个账号再删除")
+        was_default = user == next(iter(users))
+        del users[user]
+
+        current_web = load_json(sub.STATE / sub.WEB_SETTINGS, None)
+        updated_web = None
+        retired_profiles = []
+        if current_web:
+            updated_web = dict(current_web)
+            if "user_secret" in current_web:
+                old_token = sub.user_token(current_web, user)
+                retired_profiles.append(sub.STATE / "users" / f"{old_token}.yaml")
+                overrides = dict(current_web.get("user_tokens", {}))
+                overrides[user] = secrets.token_hex(16)
+                updated_web["user_tokens"] = overrides
+            if was_default:
+                retired_profiles.append(sub.default_profile(current_web))
+                updated_web.update(token=secrets.token_hex(16), tokenized_default=True)
+
+        stats = config.get("trafficStats")
+        if stats:
+            try:
+                sample(stats, service)
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                print("重启前无法保存最新流量。")
+        updated = write_config(raw, {"auth": {"type": "userpass", "userpass": users}})
+        sub.save(path, updated, 0o600, preserve_mode=True)
+        restarted = False
+        try:
+            check_access(path, service)
+            restarted = True
+            sub.run("systemctl", "restart", service)
+            if stats:
+                wait_for_stats(stats, service)
+            else:
+                sub.run("systemctl", "is-active", "--quiet", service)
+            if updated_web:
+                sub.publish(path, updated_web, True)
+            for profile in retired_profiles:
+                profile.unlink(missing_ok=True)
+        except (OSError, ValueError, subprocess.CalledProcessError, yaml.YAMLError):
+            sub.save(path, raw, 0o600, preserve_mode=True)
+            if restarted:
+                sub.run("systemctl", "restart", service)
+                if current_web:
+                    sub.publish(path, current_web, True)
+                    if was_default:
+                        sub.default_profile(updated_web).unlink(missing_ok=True)
+            raise
+
+        history_path = sub.STATE / "traffic.json"
+        try:
+            with sub.locked("traffic.lock"):
+                if history_path.is_file():
+                    history = load_json(history_path, {})
+                    for field in ("total", "last"):
+                        records = history.get(field, {})
+                        records.pop(user.lower(), None)
+                        records.pop(user, None)
+                    sub.save(history_path, json.dumps(history), 0o600)
+        except (OSError, ValueError):
+            print("账号已删除，但历史流量未能清理。")
+        return was_default and current_web is not None
+
+
 def check_access(path, service):
     _, config = read_config(path)
     tls = config.get("tls") or {}
@@ -254,16 +335,17 @@ def print_default_links(path):
 
 
 def show_links(path, user):
-    _, config = read_config(path)
-    if user not in ((config.get("auth") or {}).get("userpass") or {}):
-        raise ValueError("找不到该账号")
-    settings = load_json(sub.STATE / sub.WEB_SETTINGS, None)
-    if settings is None or "user_secret" not in settings:
-        print("请先在「系统维护」里配置订阅地址，再查看账号链接。")
-        return
-    token, uri, payload, url = sub.user_subscription(path, settings, user)
-    sub.save(sub.STATE / "users" / f"{token}.yaml", payload, 0o644)
-    print_links(uri, url)
+    with sub.locked("users.lock"):
+        _, config = read_config(path)
+        if user not in ((config.get("auth") or {}).get("userpass") or {}):
+            raise ValueError("找不到该账号")
+        settings = load_json(sub.STATE / sub.WEB_SETTINGS, None)
+        if settings is None or "user_secret" not in settings:
+            print("请先在「系统维护」里配置订阅地址，再查看账号链接。")
+            return
+        token, uri, payload, url = sub.user_subscription(path, settings, user)
+        sub.save(sub.STATE / "users" / f"{token}.yaml", payload, 0o644)
+        print_links(uri, url)
 
 
 def cell_width(text):
@@ -345,7 +427,7 @@ def format_account_table(entries, columns):
 
 def choose_account(path, service, auth, keys):
     title = "\033[36m=== 用户管理（每秒刷新） ===\033[0m"
-    options = "\033[32mA. 新增账号\033[0m    0. 返回    输入编号查看订阅"
+    options = "\033[32mA. 新增账号\033[0m  K. 踢下线  D. 删除账号\n输入编号查看订阅  0. 返回"
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("\n".join([title, *account_rows(path, service, auth, keys), options]))
         return input("请选择：").strip().lower()
@@ -359,14 +441,14 @@ def choose_account(path, service, auth, keys):
             columns = shutil.get_terminal_size().columns
             rows = account_rows(path, service, auth, keys, columns)
             screen_title = title if columns >= 33 else "\033[36m用户管理 · 每秒刷新\033[0m"
-            screen_options = options if columns >= 50 else "\033[32mA. 新增账号\033[0m  0. 返回\n输入编号查看订阅"
+            screen_options = options if columns >= 37 else "\033[32mA. 新增账号\033[0m  K. 踢下线\nD. 删除账号  0. 返回\n输入编号查看订阅"
             sys.stdout.write("\033[H\033[2J" + "\n".join([screen_title, *rows, "", screen_options, f"请选择：{selection}"]))
             sys.stdout.flush()
             deadline = time.monotonic() + 1
             while select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
                 key = os.read(fd, 1)
-                if key in (b"a", b"A"):
-                    return "a"
+                if key.lower() in (b"a", b"k", b"d"):
+                    return key.decode().lower()
                 if key in (b"\r", b"\n"):
                     return selection
                 if not key or key == b"\x04":
@@ -405,6 +487,25 @@ def menu(path, service):
                         continue
                 add_user(path, service, suffix, migrate)
                 print("账号已新增。")
+            elif choice in ("k", "d"):
+                number = input("输入账号编号（0 返回）：").strip()
+                if number in ("", "0"):
+                    continue
+                if not re.fullmatch(r"[0-9]+", number) or len(number) > len(str(len(keys))) or not 1 <= int(number) <= len(keys):
+                    raise ValueError("无效的账号编号")
+                user = keys[int(number) - 1]
+                if choice == "k":
+                    kick_user(path, user)
+                    print(f"已请求踢下线 {sub.display_name(user)}，客户端可以重新连接。")
+                else:
+                    print(f"即将删除 {sub.display_name(user)}。确认后 HY2 短暂重启，旧链接失效。")
+                    if input("确认删除？[y/N]：").strip().lower() != "y":
+                        continue
+                    if delete_user(path, service, user):
+                        print("默认 Clash 订阅地址已换新，请从主菜单查看。")
+                    print(f"已删除 {sub.display_name(user)}。")
+                input("按回车返回用户列表…")
+                continue
             elif choice.isascii() and choice.isdecimal() and 1 <= int(choice) <= len(keys):
                 user = keys[int(choice) - 1]
             else:
