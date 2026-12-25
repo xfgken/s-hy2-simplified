@@ -350,7 +350,7 @@ check_hysteria_installed() {
 # 检查服务状态
 check_service_status() {
     if systemctl is-active --quiet "$SERVICE_NAME"; then
-        echo -e "${GREEN}✅ 运行中${NC}"
+        printf '%b■%b 运行中\n' "$GREEN" "$NC"
         return 0
     elif systemctl is-enabled --quiet "$SERVICE_NAME"; then
         echo -e "${YELLOW}⏸️  已启用但未运行${NC}"
