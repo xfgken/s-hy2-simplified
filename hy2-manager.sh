@@ -137,51 +137,23 @@ check_script_integrity() {
 
 # Fill the Kite letter shapes with printable single-column characters.
 print_header() {
-    local mask char row index columns
-    local alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@%&*+=:;?'
     clear
-    columns=$(tput cols 2>/dev/null) || columns=${COLUMNS:-80}
-    if [[ "$columns" =~ ^[0-9]+$ ]] && (( columns < 35 )); then
-        printf '%bKite%b\n\n' "$CYAN" "$NC"
-        return
-    fi
-    printf '%b' "$CYAN"
-    while IFS= read -r mask; do
-        row=""
-        for (( index=0; index < ${#mask}; index++ )); do
-            char=${mask:index:1}
-            if [[ "$char" == '#' ]]; then
-                char=${alphabet:RANDOM % ${#alphabet}:1}
-            fi
-            row+="$char"
-        done
-        printf '%s\n' "$row"
-    done <<'KITE_SHAPES'
- ##   ##    ##      ##
- ##  ##             ##
- ## ##     ###    ######    #####
- ####       ##      ##     ##   ##
- ## ##      ##      ##     #######
- ##  ##     ##      ##     ##
- ##   ##  ######     ###    ######
-KITE_SHAPES
-    printf '%b\n' "$NC"
+    printf '%b\033[1mKite%b · Hysteria 2\n' "$CYAN" "$NC"
 }
 
 # 打印菜单
 print_menu() {
-    echo -e "${YELLOW}请选择操作:${NC}"
-    echo ""
-    echo -e "${GREEN} 1.${NC} 安装与首次配置"
-    echo -e "${GREEN} 2.${NC} 查看订阅链接"
-    echo -e "${GREEN} 3.${NC} 端口管理"
-    echo -e "${GREEN} 4.${NC} 服务管理"
-    echo -e "${CYAN} 5.${NC} 防火墙管理"
-    echo -e "${CYAN} 6.${NC} 系统维护"
-    echo -e "${GREEN} 7.${NC} 用户管理"
-    echo -e "${RED} 0.${NC} 退出"
-    echo ""
-    echo -n -e "${BLUE}请输入选项 [0-7]: ${NC}"
+    printf '\n%b菜单%b\n' "$YELLOW" "$NC"
+    printf '%b%s%b %s\n' \
+        "$CYAN" 1 "$NC" "安装与首次配置" \
+        "$CYAN" 2 "$NC" "查看订阅" \
+        "$CYAN" 3 "$NC" "端口管理" \
+        "$CYAN" 4 "$NC" "服务管理" \
+        "$CYAN" 5 "$NC" "防火墙管理" \
+        "$CYAN" 6 "$NC" "系统维护" \
+        "$CYAN" 7 "$NC" "用户管理" \
+        "$RED" 0 "$NC" "退出"
+    printf '%b选择 [0–7]%b ' "$BLUE" "$NC"
 }
 
 system_maintenance() {
@@ -368,18 +340,15 @@ check_service_status() {
 
 # 显示系统信息
 show_system_info() {
-    local server_ip
+    local server_ip server_domain
     server_ip=$(get_server_ip)
-    local server_domain
     server_domain=$(get_server_domain)
-    
-    echo -e "${CYAN}系统信息:${NC}"
-    echo "服务器IP: ${server_ip:-未知}"
+
+    printf '地址 %s\n' "${server_ip:-未知}"
     if [[ -n "$server_domain" ]]; then
-        echo "服务器域名: $server_domain"
+        printf '域名 %s\n' "$server_domain"
     fi
-    echo "系统: $(get_system_info)"
-    echo ""
+    printf '系统 %s\n' "$(get_system_info)"
 }
 
 # 获取系统信息
@@ -395,25 +364,18 @@ get_system_info() {
 # 显示当前状态
 show_status() {
     show_system_info
-    
-    echo -e "${CYAN}Hysteria2 状态:${NC}"
     if check_hysteria_installed; then
-        printf '程序状态: '
-        printf '%b%s%b\n' "$GREEN" "已安装" "$NC"
-        echo -n "服务状态: "
-        check_service_status
+        printf '核心 %b已安装%b\n' "$GREEN" "$NC"
+        printf '服务 '
+        check_service_status || true
         if [[ -f "$CONFIG_PATH" ]]; then
-            printf '配置文件: '
-            printf '%b%s%b\n' "$GREEN" "存在" "$NC"
+            printf '配置 %b存在%b\n' "$GREEN" "$NC"
         else
-            printf '配置文件: '
-            printf '%b%s%b\n' "$RED" "不存在" "$NC"
+            printf '配置 %b不存在%b\n' "$RED" "$NC"
         fi
     else
-        printf '程序状态: '
-        printf '%b%s%b\n' "$RED" "未安装" "$NC"
+        printf '核心 %b未安装%b\n' "$RED" "$NC"
     fi
-    echo ""
 }
 
 # 安全地执行脚本
