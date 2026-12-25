@@ -2,6 +2,8 @@
 
 # Kite · Hysteria 2 管理脚本
 
+readonly KITE_VERSION='1.1.2'
+
 # 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
@@ -136,25 +138,9 @@ check_script_integrity() {
     fi
 }
 
-# Keep the character-art wordmark on one line per row.
 print_header() {
     kite_clear
-    if (( $(kite_columns) > 30 )); then
-        printf '%b\033[1m' "$CYAN"
-        cat <<'KITE'
-K7   %v   2M     +i
-t8  #R    A4     e@
-X9 $N          C3&K7%    v2M+
-it8#R     A4     e@     X9  $N
-C3 &K     7%     v2    M+it8#R
-A4  e@    X9     $N    C3
-&K   7%   v2      M+i   t8#RA
-KITE
-        printf '%bKite · Hysteria 2 服务管理\n' "$NC"
-        kite_rule
-    else
-        kite_title "Kite · Hysteria 2"
-    fi
+    kite_title "Kite v${KITE_VERSION}"
 }
 
 print_menu() {
@@ -2632,8 +2618,8 @@ about_script() {
     kite_clear
     kite_title "关于 Hysteria2 配置管理脚本"
     echo -e "${YELLOW}基本信息:${NC}"
-    echo "脚本名称: S-Hy2 Manager"
-    echo "版本: 1.1.2"
+    echo "脚本名称: Kite"
+    echo "版本: ${KITE_VERSION}"
     echo "功能: Hysteria2 代理服务器部署和管理工具"
     echo ""
     echo -e "${YELLOW}主要功能:${NC}"
