@@ -347,16 +347,21 @@ check_hysteria_installed() {
     command -v hysteria &> /dev/null
 }
 
+# Use terminal backgrounds to fill two adjacent cells without glyph metrics.
+print_status_block() {
+    printf '\033[%sm  \033[0m %s\n' "$1" "$2"
+}
+
 # 检查服务状态
 check_service_status() {
     if systemctl is-active --quiet "$SERVICE_NAME"; then
-        printf '%b■%b 运行中\n' "$GREEN" "$NC"
+        print_status_block 42 "运行中"
         return 0
     elif systemctl is-enabled --quiet "$SERVICE_NAME"; then
-        echo -e "${YELLOW}⏸️  已启用但未运行${NC}"
+        print_status_block 43 "已启用但未运行"
         return 1
     else
-        echo -e "${RED}❌ 未启用${NC}"
+        print_status_block 41 "未启用"
         return 2
     fi
 }
@@ -393,16 +398,20 @@ show_status() {
     
     echo -e "${CYAN}Hysteria2 状态:${NC}"
     if check_hysteria_installed; then
-        echo -e "程序状态: ${GREEN}✅ 已安装${NC}"
+        printf '程序状态: '
+        print_status_block 42 "已安装"
         echo -n "服务状态: "
         check_service_status
         if [[ -f "$CONFIG_PATH" ]]; then
-            echo -e "配置文件: ${GREEN}✅ 存在${NC}"
+            printf '配置文件: '
+            print_status_block 42 "存在"
         else
-            echo -e "配置文件: ${RED}❌ 不存在${NC}"
+            printf '配置文件: '
+            print_status_block 41 "不存在"
         fi
     else
-        echo -e "程序状态: ${RED}❌ 未安装${NC}"
+        printf '程序状态: '
+        print_status_block 41 "未安装"
     fi
     echo ""
 }
