@@ -24,7 +24,7 @@ import subscription as sub
 UNITS = Path("/etc/systemd/system")
 TIMER = "s-hy2-traffic.timer"
 COLLECTOR = "s-hy2-traffic.service"
-LEGACY_USER = "hy2-legacy"
+LEGACY_USER = "hysteria2-legacy"
 OPENER = build_opener(ProxyHandler({}))
 
 
@@ -41,22 +41,16 @@ def load_json(path, default):
     return json.loads(path.read_text()) if path.is_file() else default
 
 
-def api(settings, endpoint, timeout=0.4, *, payload=None):
+def api(settings, endpoint, timeout=0.4):
     address = settings.get("listen", "")
     bind, _, port = address.rpartition(":")
     ip = {"127.0.0.1": bind, "[::1]": bind, "": "127.0.0.1",
           "0.0.0.0": "127.0.0.1", "[::]": "[::1]"}.get(bind)
     if not ip or not settings.get("secret"):
         raise ValueError("统计接口必须可从本机访问并设置密钥")
-    headers = {"Authorization": settings["secret"]}
-    body = None
-    if payload is not None:
-        headers["Content-Type"] = "application/json"
-        body = json.dumps(payload).encode()
-    req = Request(f"http://{ip}:{sub.require_port(port)}/{endpoint}", data=body, headers=headers)
-    with OPENER.open(req, timeout=timeout) as result:
-        if payload is not None:
-            return
+    request = Request(f"http://{ip}:{sub.require_port(port)}/{endpoint}",
+                      headers={"Authorization": settings["secret"]})
+    with OPENER.open(request, timeout=timeout) as result:
         data = json.load(result)
     if not isinstance(data, dict):
         raise ValueError("统计接口返回的数据无效")
@@ -167,7 +161,8 @@ def add_user(path, service, suffix, accept_migration):
             users = {LEGACY_USER: auth["password"]}
         elif kind != "userpass":
             raise ValueError("当前认证由外部系统管理，请在原认证系统添加账号")
-        if user in users:
+        name = sub.display_name(user).casefold()
+        if any(sub.display_name(existing).casefold() == name for existing in users):
             raise ValueError("账号已存在")
         users[user] = secrets.token_urlsafe(24)
 
@@ -209,18 +204,6 @@ def add_user(path, service, suffix, accept_migration):
                     (sub.STATE / "users" / f"{marker}.yaml").unlink(missing_ok=True)
                 sub.publish(path, web, True)
             raise
-
-
-def kick_user(path, user):
-    with sub.locked("users.lock"):
-        _, config = read_config(path)
-        auth = config.get("auth") or {}
-        if auth.get("type") != "userpass" or user not in (auth.get("userpass") or {}):
-            raise ValueError("找不到该账号")
-        stats = config.get("trafficStats")
-        if not stats:
-            raise ValueError("HY2 统计接口未配置，无法踢下线")
-        api(stats, "kick", timeout=3, payload=[user.lower()])
 
 
 def delete_user(path, service, user):
@@ -466,28 +449,35 @@ def format_account_table(entries, columns):
 
 
 def choose_account(path, service, auth, keys):
-    title = "\033[36m=== 用户管理（每秒刷新） ===\033[0m"
-    options = "\033[32mA. 新增账号\033[0m  K. 踢下线  D. 删除账号\n输入编号查看订阅  0. 返回"
+    title = "\033[36m用户管理\033[0m"
+    actions = "\033[32mA. 新增账号\033[0m  \033[31mD. 删除账号\033[0m"
+    back = "0. 返回"
+    hint = "输入编号查看详情"
+    prompt = "请输入: "
+    options = f"{actions}  {back}\n{hint}"
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("\n".join([title, *account_rows(path, service, auth, keys), options]))
-        return input("请选择：").strip().lower()
+        return input(prompt).strip().lower()
 
     fd = sys.stdin.fileno()
     terminal = termios.tcgetattr(fd)
     selection = ""
+    last_screen = None
     try:
         tty.setcbreak(fd)
         while True:
             columns = shutil.get_terminal_size().columns
             rows = account_rows(path, service, auth, keys, columns)
-            screen_title = title if columns >= 33 else "\033[36m用户管理 · 每秒刷新\033[0m"
-            screen_options = options if columns >= 37 else "\033[32mA. 新增账号\033[0m  K. 踢下线\nD. 删除账号  0. 返回\n输入编号查看订阅"
-            sys.stdout.write("\033[H\033[2J" + "\n".join([screen_title, *rows, "", screen_options, f"请选择：{selection}"]))
-            sys.stdout.flush()
+            screen_options = options if columns >= 38 else f"{actions}\n{back}  {hint}"
+            screen = (columns, rows, screen_options)
+            if screen != last_screen:
+                sys.stdout.write("\033[H\033[2J" + "\n".join([title, *rows, "", screen_options, prompt + selection]))
+                sys.stdout.flush()
+                last_screen = screen
             deadline = time.monotonic() + 1
             while select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
                 key = os.read(fd, 1)
-                if key.lower() in (b"a", b"k", b"d"):
+                if key.lower() in (b"a", b"d"):
                     return key.decode().lower()
                 if key in (b"\r", b"\n"):
                     return selection
@@ -517,7 +507,7 @@ def menu(path, service):
             return
         try:
             if choice == "a":
-                suffix = input("新账号 HY2-（输入字母或数字）：").strip()
+                suffix = input("新账号 Hysteria2-（输入字母或数字）：").strip()
                 user = sub.account_name(suffix)
                 migrate = auth.get("type") == "password"
                 if migrate:
@@ -527,23 +517,19 @@ def menu(path, service):
                         continue
                 add_user(path, service, suffix, migrate)
                 print("账号已新增。")
-            elif choice in ("k", "d"):
+            elif choice == "d":
                 number = input("输入账号编号（0 返回）：").strip()
                 if number in ("", "0"):
                     continue
                 if not re.fullmatch(r"[0-9]+", number) or len(number) > len(str(len(keys))) or not 1 <= int(number) <= len(keys):
                     raise ValueError("无效的账号编号")
                 user = keys[int(number) - 1]
-                if choice == "k":
-                    kick_user(path, user)
-                    print(f"已请求踢下线 {sub.display_name(user)}，客户端可以重新连接。")
-                else:
-                    print(f"即将删除 {sub.display_name(user)}。确认后 HY2 短暂重启，旧链接失效。")
-                    if input("确认删除？[y/N]：").strip().lower() != "y":
-                        continue
-                    if delete_user(path, service, user):
-                        print("默认 Clash 订阅地址已换新，请从主菜单查看。")
-                    print(f"已删除 {sub.display_name(user)}。")
+                print(f"即将删除 {sub.display_name(user)}。确认后 HY2 短暂重启，旧链接失效。")
+                if input("确认删除？[y/N]：").strip().lower() != "y":
+                    continue
+                if delete_user(path, service, user):
+                    print("默认 Clash 订阅地址已换新，请从主菜单查看。")
+                print(f"已删除 {sub.display_name(user)}。")
                 input("按回车返回用户列表…")
                 continue
             elif choice.isascii() and choice.isdecimal() and 1 <= int(choice) <= len(keys):

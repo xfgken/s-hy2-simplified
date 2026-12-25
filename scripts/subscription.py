@@ -123,11 +123,14 @@ def create_certificate(cert, key, name):
 def account_name(suffix):
     if not re.fullmatch(r"[a-zA-Z0-9]+", suffix):
         raise ValueError("用户名后缀须至少包含一个英文字母或数字，且只能使用英文字母或数字")
-    return "hy2-" + suffix.lower()
+    return "hysteria2-" + suffix.lower()
 
 
 def display_name(user):
-    return "HY2-" + user[4:] if user.startswith("hy2-") else user
+    prefix, separator, suffix = user.partition("-")
+    if separator and prefix.lower() in ("hy2", "hysteria2"):
+        return "Hysteria2-" + suffix
+    return "Hysteria2-" + user
 
 
 def new_stats():
@@ -231,7 +234,7 @@ def node_info(config_path, user=None):
 def render(host, info):
     first, hopping, password, sni, insecure, fingerprint, obfs_password, label = info
     if label in {"Hysteria2", "DIRECT", "REJECT", "直连"}:
-        label = "HY2-" + label
+        label = "Hysteria2-" + label
     query = {}
     node = {
         "name": label, "type": "hysteria2", "server": host,
