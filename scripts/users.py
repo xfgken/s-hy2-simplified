@@ -311,13 +311,17 @@ def check_access(path, service):
             raise ValueError(f"服务账号 {username} 无法读取 {filename}")
 
 
-def print_links(uri, url, account=None, index=None):
+ACCOUNT_COLORS = (34, 35, 36, 93, 94, 95, 96)
+
+
+def print_links(uri, url, account=None, index=None, color=None):
     columns = shutil.get_terminal_size().columns
     rule = "-" * min(42, max(1, columns - 1))
     print(rule)
     if account:
-        name = f"{index} | {account}" if index is not None else account
-        print(f"\033[1m{name}\033[0m")
+        prefix = f"{index} | " if index is not None else ""
+        color = color if color is not None else secrets.choice(ACCOUNT_COLORS)
+        print(f"{prefix}\033[1;{color}m{account}\033[0m")
         print(rule)
     print(f"\033[36mHysteria2 直连\033[0m\n{uri}")
     print(f"\033[33mClash 订阅\033[0m\n{url}")
@@ -351,6 +355,7 @@ def show_all_links(path):
             print_links(uri, url, "共享密码")
             return
 
+        colors = secrets.SystemRandom().sample(ACCOUNT_COLORS, len(ACCOUNT_COLORS))
         for index, user in enumerate(accounts, 1):
             if index > 1:
                 _, uri, _, url = sub.user_subscription(path, settings, user)
@@ -358,7 +363,7 @@ def show_all_links(path):
             label = sub.display_name(user)
             if index == 1:
                 label += "（默认）"
-            print_links(uri, url, label, index)
+            print_links(uri, url, label, index, colors[(index - 1) % len(colors)])
 
 
 def show_links(path, user):
@@ -414,9 +419,17 @@ def account_rows(path, service, auth, keys, columns=80):
         counts = total.get(user.lower(), total.get(user, {}))
         values = (str(index), sub.display_name(user), status,
                   display_size(counts.get("tx", 0)), display_size(counts.get("rx", 0)))
-        entries.append((values, bool(connections)))
+        entries.append(values)
     rows.extend(format_account_table(entries, columns))
     return rows
+
+
+def color_account_status(status):
+    label = status[:2]
+    colors = {"在线": 32, "离线": 31}
+    if label in colors:
+        return f"\033[{colors[label]}m{label}\033[0m{status[2:]}"
+    return status
 
 
 def format_account_table(entries, columns):
@@ -424,31 +437,31 @@ def format_account_table(entries, columns):
         return []
     headings = ("编号", "账号", "状态", "上传", "下载")
     gap = " | "
-    widths = [max(cell_width(title), *(cell_width(row[i]) for row, _ in entries))
+    widths = [max(cell_width(title), *(cell_width(row[i]) for row in entries))
               for i, title in enumerate(headings)]
     table_width = sum(widths) + len(gap) * (len(widths) - 1)
 
-    def colored(line, online):
-        return f"\033[32m{line}\033[0m" if online else line
-
     if table_width < columns:
-        def cells(values):
-            padded = [value + " " * (width - cell_width(value)) for value, width in zip(values, widths)]
+        def cells(values, *, account=False):
+            padded = []
+            for label, value, width in zip(headings, values, widths):
+                display = color_account_status(value) if account and label == "状态" else value
+                padded.append(display + " " * (width - cell_width(value)))
             return gap.join(padded).rstrip()
 
         rule = "-+-".join("-" * width for width in widths)
-        return [cells(headings), rule, *(colored(cells(row), online) for row, online in entries), rule]
+        return [cells(headings), rule, *(cells(row, account=True) for row in entries), rule]
 
     lines = []
     rule = "-" * min(36, max(1, columns - 1))
-    for (number, user, status, upload, download), online in entries:
+    for row in entries:
         lines.append(rule)
-        for label, value in zip(headings, (number, user, status, upload, download)):
-            line = f"{label}{gap}{value}"
-            if cell_width(line) >= columns:
-                lines.extend((colored(label, online), colored(value, online)))
+        for label, value in zip(headings, row):
+            display = color_account_status(value) if label == "状态" else value
+            if cell_width(f"{label}{gap}{value}") >= columns:
+                lines.extend((label, display))
             else:
-                lines.append(colored(line, online))
+                lines.append(f"{label}{gap}{display}")
     return [*lines, rule]
 
 
