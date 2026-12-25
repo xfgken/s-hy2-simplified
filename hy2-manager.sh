@@ -137,9 +137,14 @@ check_script_integrity() {
 
 # Fill the Kite letter shapes with printable single-column characters.
 print_header() {
-    local mask char row index
+    local mask char row index columns
     local alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@%&*+=:;?'
     clear
+    columns=$(tput cols 2>/dev/null) || columns=${COLUMNS:-80}
+    if [[ "$columns" =~ ^[0-9]+$ ]] && (( columns < 35 )); then
+        printf '%bKite%b\n\n' "$CYAN" "$NC"
+        return
+    fi
     printf '%b' "$CYAN"
     while IFS= read -r mask; do
         row=""
@@ -347,21 +352,16 @@ check_hysteria_installed() {
     command -v hysteria &> /dev/null
 }
 
-# Use terminal backgrounds to fill two adjacent cells without glyph metrics.
-print_status_block() {
-    printf '\033[%sm  \033[0m %s\n' "$1" "$2"
-}
-
 # 检查服务状态
 check_service_status() {
     if systemctl is-active --quiet "$SERVICE_NAME"; then
-        print_status_block 42 "运行中"
+        printf '%b%s%b\n' "$GREEN" "运行中" "$NC"
         return 0
     elif systemctl is-enabled --quiet "$SERVICE_NAME"; then
-        print_status_block 43 "已启用但未运行"
+        printf '%b%s%b\n' "$YELLOW" "已启用但未运行" "$NC"
         return 1
     else
-        print_status_block 41 "未启用"
+        printf '%b%s%b\n' "$RED" "未启用" "$NC"
         return 2
     fi
 }
@@ -399,19 +399,19 @@ show_status() {
     echo -e "${CYAN}Hysteria2 状态:${NC}"
     if check_hysteria_installed; then
         printf '程序状态: '
-        print_status_block 42 "已安装"
+        printf '%b%s%b\n' "$GREEN" "已安装" "$NC"
         echo -n "服务状态: "
         check_service_status
         if [[ -f "$CONFIG_PATH" ]]; then
             printf '配置文件: '
-            print_status_block 42 "存在"
+            printf '%b%s%b\n' "$GREEN" "存在" "$NC"
         else
             printf '配置文件: '
-            print_status_block 41 "不存在"
+            printf '%b%s%b\n' "$RED" "不存在" "$NC"
         fi
     else
         printf '程序状态: '
-        print_status_block 41 "未安装"
+        printf '%b%s%b\n' "$RED" "未安装" "$NC"
     fi
     echo ""
 }
