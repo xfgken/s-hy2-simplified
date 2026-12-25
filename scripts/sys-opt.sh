@@ -175,7 +175,7 @@ check_bbr_status() {
 # 验证优化结果
 verify_optimization() {
     echo ""
-    echo -e "${CYAN}=== 优化结果验证 ===${NC}"
+    kite_title "优化结果验证"
     
     # 检查 rmem_max
     local rmem
@@ -259,9 +259,8 @@ configure_bandwidth() {
 # 系统优化菜单
 sys_optimization_menu() {
     while true; do
-        clear
-        echo -e "${CYAN}=== 系统性能优化 (BBR & Sysctl) ===${NC}"
-        echo ""
+        kite_clear
+        kite_title "系统性能优化 (BBR & Sysctl)"
         echo -e "${BLUE}说明: 针对 Hysteria 2 (QUIC/UDP) 优化内核参数，并开启 BBR${NC}"
         echo ""
         
@@ -270,9 +269,9 @@ sys_optimization_menu() {
         local current_rmem
         current_rmem=$(sysctl -n net.core.rmem_max 2>/dev/null || echo "0")
         if [[ "$current_rmem" == "0" ]]; then
-            echo "UDP缓冲区: 未知"
+            kite_field "UDP 缓冲区" "未知"
         else
-            echo "UDP缓冲区: $((current_rmem / 1024 / 1024))MB" 
+            kite_field "UDP 缓冲区" "$((current_rmem / 1024 / 1024)) MiB"
         fi
         echo -n "BBR状态: "
         local bbr
@@ -285,15 +284,15 @@ sys_optimization_menu() {
         
         echo ""
         echo -e "${YELLOW}优化选项:${NC}"
-        echo -e "${GREEN}1.${NC} 执行全面优化 (推荐)"
-        echo -e "${GREEN}2.${NC} 配置带宽限制 (拥塞控制)"
-        echo -e "${GREEN}3.${NC} 仅开启 BBR"
-        echo -e "${GREEN}4.${NC} 仅优化 UDP 缓冲区"
-        echo -e "${GREEN}5.${NC} 验证优化结果"
-        echo -e "${RED}0.${NC} 返回主菜单"
+        kite_item 1 "执行全面优化 (推荐)"
+        kite_item 2 "配置带宽限制 (拥塞控制)"
+        kite_item 3 "仅开启 BBR"
+        kite_item 4 "仅优化 UDP 缓冲区"
+        kite_item 5 "验证优化结果"
+        kite_item 0 "返回主菜单" "$RED"
         echo ""
-        echo -n -e "${BLUE}请选择操作 [0-5]: ${NC}"
-        read -r choice
+        kite_prompt "请选择操作 [0-5]:"
+        read -r choice || return 0
         
         case $choice in
             1)

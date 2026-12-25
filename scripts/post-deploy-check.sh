@@ -35,8 +35,7 @@ fi
 comprehensive_deploy_check() {
     log_info "开始全面部署检查"
 
-    echo -e "${CYAN}=== Hysteria2 全面部署检查 ===${NC}"
-    echo ""
+    kite_title "Hysteria2 全面部署检查"
 
     local total_checks=8
     local passed_checks=0
@@ -557,8 +556,7 @@ generate_check_report() {
     shift 2
     local failed=("$@")
 
-    echo -e "${CYAN}=== 检查结果总结 ===${NC}"
-    echo ""
+    kite_title "检查结果总结"
 
     local success_rate=$((passed * 100 / total))
 
@@ -640,8 +638,7 @@ save_check_report() {
 quick_health_check() {
     log_info "执行快速健康检查"
 
-    echo -e "${CYAN}=== 快速健康检查 ===${NC}"
-    echo ""
+    kite_title "快速健康检查"
 
     # 服务状态
     if systemctl is-active --quiet "$HYSTERIA_SERVICE"; then
@@ -680,8 +677,7 @@ quick_health_check() {
 fix_common_issues() {
     log_info "尝试修复常见问题"
 
-    echo -e "${BLUE}=== 自动修复常见问题 ===${NC}"
-    echo ""
+    kite_title "自动修复常见问题"
 
     local fixed_count=0
 

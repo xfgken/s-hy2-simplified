@@ -449,7 +449,7 @@ def format_account_table(entries, columns):
 
 
 def choose_account(path, service, auth, keys):
-    title = "\033[36m用户管理\033[0m"
+    title = "\033[1;36m用户管理\033[0m"
     actions = "\033[32mA. 新增账号\033[0m  \033[31mD. 删除账号\033[0m"
     back = "0. 返回"
     hint = "输入编号查看详情"
@@ -471,7 +471,10 @@ def choose_account(path, service, auth, keys):
             screen_options = options if columns >= 38 else f"{actions}\n{back}  {hint}"
             screen = (columns, rows, screen_options)
             if screen != last_screen:
-                sys.stdout.write("\033[H\033[2J" + "\n".join([title, *rows, "", screen_options, prompt + selection]))
+                separator = "-" * max(1, min(36, columns - 1))
+                sys.stdout.write("\033[H\033[2J" + "\n".join(
+                    [title, separator, *rows, "", screen_options, prompt + selection]
+                ))
                 sys.stdout.flush()
                 last_screen = screen
             deadline = time.monotonic() + 1

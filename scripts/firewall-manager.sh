@@ -149,18 +149,17 @@ get_hysteria_port() {
 }
 
 show_firewall_menu() {
-    clear
-    echo -e "${CYAN}=== Hysteria2 防火墙管理 ===${NC}"
+    kite_clear
+    kite_title "Hysteria2 防火墙管理"
+    kite_field "当前防火墙" "$FIREWALL_NAME" "$GREEN"
+    kite_field "Hysteria 2 端口" "$HYSTERIA_PORT"
     echo ""
-    echo -e "${BLUE}当前防火墙: ${GREEN}$FIREWALL_NAME${NC}"
-    echo -e "${BLUE}Hysteria2 端口: ${GREEN}$HYSTERIA_PORT${NC}"
-    echo ""
-    echo -e "${GREEN}1.${NC} 查看防火墙状态"
-    echo -e "${GREEN}2.${NC} 一键管理 Hysteria2 端口"
-    echo -e "${GREEN}3.${NC} 手动开放端口"
-    echo -e "${GREEN}4.${NC} 防火墙规则管理"
-    echo -e "${GREEN}5.${NC} 防火墙服务管理"
-    echo -e "${RED}0.${NC} 返回主菜单"
+    kite_item 1 "查看防火墙状态"
+    kite_item 2 "一键管理 Hysteria2 端口"
+    kite_item 3 "手动开放端口"
+    kite_item 4 "防火墙规则管理"
+    kite_item 5 "防火墙服务管理"
+    kite_item 0 "返回主菜单" "$RED"
     echo ""
 }
 
@@ -192,8 +191,7 @@ show_firewall_status() {
 
 # firewalld 状态
 show_firewalld_status() {
-    echo -e "${BLUE}=== firewalld 状态 ===${NC}"
-    echo ""
+    kite_title "firewalld 状态"
 
     # 服务状态
     echo -e "${GREEN}服务状态:${NC}"
@@ -231,8 +229,7 @@ show_firewalld_status() {
 
 # ufw 状态
 show_ufw_status() {
-    echo -e "${BLUE}=== ufw 状态 ===${NC}"
-    echo ""
+    kite_title "ufw 状态"
 
     # 详细状态
     echo -e "${GREEN}详细状态:${NC}"
@@ -253,8 +250,7 @@ show_ufw_status() {
 
 # iptables 状态
 show_iptables_status() {
-    echo -e "${BLUE}=== iptables 状态 ===${NC}"
-    echo ""
+    kite_title "iptables 状态"
 
     # INPUT 链规则
     echo -e "${GREEN}INPUT 链规则:${NC}"
@@ -283,8 +279,7 @@ show_iptables_status() {
 
 # nftables 状态
 show_nftables_status() {
-    echo -e "${BLUE}=== nftables 状态 ===${NC}"
-    echo ""
+    kite_title "nftables 状态"
 
     # 列出所有表
     echo -e "${GREEN}nftables 表:${NC}"
@@ -310,8 +305,7 @@ show_nftables_status() {
 open_custom_port() {
     log_info "手动开放端口"
 
-    echo -e "${BLUE}=== 手动开放端口 ===${NC}"
-    echo ""
+    kite_title "手动开放端口"
 
     # 获取要开放的端口
     local custom_port
@@ -342,7 +336,8 @@ open_custom_port() {
 
     local protocol_choice
     local protocols=()
-    read -p "请选择 [1-3]: " protocol_choice
+    kite_prompt "请选择 [1-3]:"
+    read -r protocol_choice || return 0
 
     case $protocol_choice in
         1) protocols=("tcp") ;;
@@ -456,8 +451,7 @@ open_hysteria_port() {
 
 # firewalld 开放端口
 open_port_firewalld() {
-    echo -e "${BLUE}=== 使用 firewalld 开放端口 ===${NC}"
-    echo ""
+    kite_title "使用 firewalld 开放端口"
 
     # 检查服务状态
     if ! systemctl is-active --quiet firewalld; then
@@ -499,8 +493,7 @@ open_port_firewalld() {
 
 # ufw 开放端口
 open_port_ufw() {
-    echo -e "${BLUE}=== 使用 ufw 开放端口 ===${NC}"
-    echo ""
+    kite_title "使用 ufw 开放端口"
 
     # 检查 ufw 状态
     local ufw_status
@@ -536,8 +529,7 @@ open_port_ufw() {
 
 # iptables 开放端口
 open_port_iptables() {
-    echo -e "${BLUE}=== 使用 iptables 开放端口 ===${NC}"
-    echo ""
+    kite_title "使用 iptables 开放端口"
 
     # 添加 TCP 规则
     if iptables -I INPUT -p tcp --dport "$HYSTERIA_PORT" -j ACCEPT; then
@@ -590,8 +582,7 @@ save_iptables_rules() {
 
 # nftables 开放端口
 open_port_nftables() {
-    echo -e "${BLUE}=== 使用 nftables 开放端口 ===${NC}"
-    echo ""
+    kite_title "使用 nftables 开放端口"
     log_warn "nftables 配置较为复杂，建议手动配置"
 
     echo "nftables 基本规则示例："
@@ -657,8 +648,7 @@ verify_port_opened() {
 
 # 管理防火墙规则
 manage_firewall_rules() {
-    echo -e "${BLUE}=== 防火墙规则管理 ===${NC}"
-    echo ""
+    kite_title "防火墙规则管理"
     echo "1. 查看当前规则"
     echo "2. 删除 Hysteria2 相关规则"
     echo "3. 重新添加 Hysteria2 规则"
@@ -667,7 +657,8 @@ manage_firewall_rules() {
     echo ""
 
     local choice
-    read -p "请选择操作 [1-5]: " choice
+    kite_prompt "请选择操作 [1-5]:"
+    read -r choice || return 0
 
     case $choice in
         1) show_firewall_status ;;
@@ -722,8 +713,7 @@ remove_hysteria_rules() {
 enable_firewall_rules() {
     log_info "启用防火墙规则"
 
-    echo -e "${BLUE}=== 启用防火墙规则 ===${NC}"
-    echo ""
+    kite_title "启用防火墙规则"
 
     case $DETECTED_FIREWALL in
         $FW_FIREWALLD)
@@ -793,8 +783,7 @@ enable_firewall_rules() {
 disable_firewall_rules() {
     log_info "停用防火墙规则"
 
-    echo -e "${BLUE}=== 停用防火墙规则 ===${NC}"
-    echo ""
+    kite_title "停用防火墙规则"
 
     echo -e "${RED}⚠️  警告: 停用防火墙规则将降低系统安全性${NC}"
     echo ""
@@ -831,7 +820,8 @@ disable_firewall_rules() {
             echo "2. 设置默认拒绝策略但保留现有规则"
             echo "3. 取消操作"
             echo ""
-            read -p "请选择 [1-3]: " iptables_choice
+            kite_prompt "请选择 [1-3]:"
+            read -r iptables_choice || return 0
 
             case $iptables_choice in
                 1)
@@ -870,8 +860,7 @@ disable_firewall_rules() {
 
 # 防火墙服务管理
 manage_firewall_service() {
-    echo -e "${BLUE}=== 防火墙服务管理 ===${NC}"
-    echo ""
+    kite_title "防火墙服务管理"
     echo "1. 启动防火墙服务"
     echo "2. 停止防火墙服务"
     echo "3. 重启防火墙服务"
@@ -881,7 +870,8 @@ manage_firewall_service() {
     echo ""
 
     local choice
-    read -p "请选择操作 [1-6]: " choice
+    kite_prompt "请选择操作 [1-6]:"
+    read -r choice || return 0
 
     local service_name
     case $DETECTED_FIREWALL in
@@ -930,8 +920,7 @@ manage_firewall_service() {
 smart_manage_hysteria_port() {
     log_info "智能管理 Hysteria2 端口"
 
-    echo -e "${CYAN}=== 一键管理 Hysteria2 端口 ===${NC}"
-    echo ""
+    kite_title "一键管理 Hysteria2 端口"
 
     # 首先检查防火墙服务状态
     local firewall_enabled=false
@@ -1081,8 +1070,7 @@ smart_manage_hysteria_port() {
 post_deploy_check() {
     log_info "执行部署后验证检查"
 
-    echo -e "${CYAN}=== Hysteria2 部署后检查 ===${NC}"
-    echo ""
+    kite_title "Hysteria2 部署后检查"
 
     local check_passed=0
     local total_checks=5
@@ -1155,7 +1143,7 @@ post_deploy_check() {
     echo ""
 
     # 总结
-    echo -e "${CYAN}=== 检查结果总结 ===${NC}"
+    kite_title "检查结果总结"
     echo "通过检查: $check_passed/$total_checks"
 
     if [[ $check_passed -eq $total_checks ]]; then
@@ -1187,7 +1175,8 @@ manage_firewall() {
         show_firewall_menu
 
         local choice
-        read -p "请选择操作 [0-5]: " choice
+        kite_prompt "请选择操作 [0-5]:"
+        read -r choice || return 0
 
         case $choice in
             1) show_firewall_status ;;

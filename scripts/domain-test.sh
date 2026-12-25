@@ -2,6 +2,8 @@
 
 # 伪装域名测试脚本 - 优化版本
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/ui.sh"
+
 # 预定义的域名列表
 DOMAINS=(
     "www.cloudflare.com"
@@ -331,7 +333,7 @@ show_test_results() {
     fi
     
     printf "%-5s %-30s %-8s %-8s %s\n" "排名" "域名" "延迟(ms)" "DNS状态" "评级"
-    echo "---------------------------------------------------------"
+    kite_rule
 
     local rank=1
     echo "$results" | head -n 10 | while read -r latency domain dns_status; do
@@ -461,7 +463,7 @@ interactive_domain_selection() {
     echo -e "${CYAN}可用域名列表:${NC}"
     echo ""
     printf "%-5s %-30s %-8s %s\n" "编号" "域名" "延迟(ms)" "评级"
-    echo "------------------------------------------------"
+    kite_rule
 
     local domains_array=()
     local index=1
@@ -491,10 +493,10 @@ interactive_domain_selection() {
     done <<< "$results"
     
     echo ""
-    echo -e "${GREEN}0.${NC} 使用默认域名 (news.ycombinator.com)"
+    kite_item 0 "使用默认域名 (news.ycombinator.com)"
     echo -e "${BLUE}s.${NC} 测试选定域名的稳定性"
     echo ""
-    echo -n -e "${BLUE}请选择域名编号 [0-${#domains_array[@]}/s]: ${NC}"
+    kite_prompt "请选择域名编号 [0-${#domains_array[@]}/s]:"
     read -r choice
     
     if [[ "$choice" == "s" ]]; then
@@ -616,7 +618,7 @@ test_custom_domains() {
     echo -e "${BLUE}开始并发测试 ${#custom_domains[@]} 个自定义域名...${NC}"
     echo ""
     printf "%-30s %-10s %-8s %s\n" "域名" "延迟(ms)" "DNS状态" "状态"
-    echo "-------------------------------------------------------"
+    kite_rule
     
     local results_file=$(mktemp)
     local network_quality=$(detect_network_quality)
@@ -680,12 +682,12 @@ manage_cache() {
     echo "缓存大小: ${cache_size:-0}"
     echo ""
     
-    echo -e "${GREEN}1.${NC} 清理过期缓存"
-    echo -e "${GREEN}2.${NC} 清理所有缓存"
-    echo -e "${GREEN}3.${NC} 查看缓存详情"
-    echo -e "${RED}0.${NC} 返回"
+    kite_item 1 "清理过期缓存"
+    kite_item 2 "清理所有缓存"
+    kite_item 3 "查看缓存详情"
+    kite_item 0 "返回" "$RED"
     echo ""
-    echo -n -e "${BLUE}请选择操作 [0-3]: ${NC}"
+    kite_prompt "请选择操作 [0-3]:"
     read -r choice
     
     case $choice in
@@ -714,15 +716,15 @@ test_masquerade_domains() {
     while true; do
         echo -e "${BLUE}伪装域名测试 - 优化版本${NC}"
         echo ""
-        echo -e "${GREEN}1.${NC} 测试预设域名并显示结果"
-        echo -e "${GREEN}2.${NC} 交互式选择域名"
-        echo -e "${GREEN}3.${NC} 测试自定义域名"
-        echo -e "${GREEN}4.${NC} 快速获取最优域名"
-        echo -e "${GREEN}5.${NC} 域名稳定性测试"
-        echo -e "${GREEN}6.${NC} 缓存管理"
-        echo -e "${RED}0.${NC} 返回主菜单"
+        kite_item 1 "测试预设域名并显示结果"
+        kite_item 2 "交互式选择域名"
+        kite_item 3 "测试自定义域名"
+        kite_item 4 "快速获取最优域名"
+        kite_item 5 "域名稳定性测试"
+        kite_item 6 "缓存管理"
+        kite_item 0 "返回主菜单" "$RED"
         echo ""
-        echo -n -e "${BLUE}请选择操作 [0-6]: ${NC}"
+        kite_prompt "请选择操作 [0-6]:"
         read -r choice
         
         case $choice in

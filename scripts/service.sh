@@ -3,18 +3,7 @@
 # Hysteria2 服务管理脚本 - 简化版本
 
 # 加载公共库
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -f "$SCRIPT_DIR/common.sh" ]]; then
-    source "$SCRIPT_DIR/common.sh"
-else
-    # 如果无法加载公共库，则使用本地颜色定义
-    readonly RED='\033[0;31m'
-    readonly GREEN='\033[0;32m'
-    readonly YELLOW='\033[1;33m'
-    readonly BLUE='\033[0;34m'
-    readonly CYAN='\033[0;36m'
-    readonly NC='\033[0m' # No Color
-fi
+source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 
 # 启动服务
 start_service() {
@@ -71,60 +60,43 @@ disable_service() {
     fi
 }
 
-# 查看服务状态
-check_service_status() {
-    echo -e "${CYAN}=== 服务状态 ===${NC}"
-    
+show_service_summary() {
     if systemctl is-active --quiet hysteria-server.service; then
-        echo -e "${GREEN}✅ 服务状态: 运行中${NC}"
+        kite_field "服务状态" "运行中" "$GREEN"
     else
-        echo -e "${RED}❌ 服务状态: 已停止${NC}"
+        kite_field "服务状态" "已停止" "$RED"
     fi
-    
     if systemctl is-enabled --quiet hysteria-server.service; then
-        echo -e "${GREEN}✅ 开机自启: 已启用${NC}"
+        kite_field "开机自启" "已启用" "$GREEN"
     else
-        echo -e "${YELLOW}⚠️  开机自启: 已禁用${NC}"
+        kite_field "开机自启" "已禁用" "$YELLOW"
     fi
-    
-    echo ""
-    echo -e "${BLUE}服务详细状态:${NC}"
+}
+
+show_service_details() {
+    kite_title "服务详细状态"
+    show_service_summary
+    printf '\n'
     systemctl status hysteria-server.service --no-pager -l
 }
 
-# 主服务管理函数
 manage_hysteria_service() {
+    local choice
     while true; do
-        clear
-        echo -e "${CYAN}=== Hysteria2 服务管理 ===${NC}"
-        echo ""
-        
-        # 显示当前服务状态
-        if systemctl is-active --quiet hysteria-server.service; then
-            echo -e "${GREEN}✅ 服务状态: 运行中${NC}"
-        else
-            echo -e "${RED}❌ 服务状态: 已停止${NC}"
-        fi
-        
-        if systemctl is-enabled --quiet hysteria-server.service; then
-            echo -e "${GREEN}✅ 开机自启: 已启用${NC}"
-        else
-            echo -e "${YELLOW}⚠️  开机自启: 已禁用${NC}"
-        fi
-        
-        echo ""
-        echo -e "${YELLOW}服务操作:${NC}"
-        echo -e "${GREEN}1.${NC} 启动服务"
-        echo -e "${GREEN}2.${NC} 停止服务"
-        echo -e "${GREEN}3.${NC} 重启服务"
-        echo -e "${GREEN}4.${NC} 启用开机自启"
-        echo -e "${GREEN}5.${NC} 禁用开机自启"
-        echo -e "${GREEN}6.${NC} 查看详细状态"
-        echo -e "${RED}0.${NC} 返回主菜单"
-        echo ""
-        echo -n -e "${BLUE}请选择操作 [0-6]: ${NC}"
-        read -r choice
-        
+        kite_clear
+        kite_title "Hysteria 2 服务管理"
+        show_service_summary
+        printf '\n'
+        kite_item 1 "启动服务"
+        kite_item 2 "停止服务"
+        kite_item 3 "重启服务"
+        kite_item 4 "启用开机自启"
+        kite_item 5 "禁用开机自启"
+        kite_item 6 "查看详细状态"
+        kite_item 0 "返回主菜单"
+        kite_prompt "请输入选项 [0–6]:"
+        read -r choice || return 0
+
         case $choice in
             1)
                 start_service
@@ -147,7 +119,7 @@ manage_hysteria_service() {
                 echo ""
                 ;;
             6)
-                check_service_status
+                show_service_details || true
                 echo ""
                 ;;
             0)
@@ -159,10 +131,6 @@ manage_hysteria_service() {
                 ;;
         esac
         
-        if [[ $choice -ne 0 ]]; then
-            echo ""
-            echo -e "${YELLOW}按回车键继续...${NC}"
-            read -r
-        fi
+        kite_wait || return 0
     done
 }

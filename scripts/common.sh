@@ -5,6 +5,7 @@ if [[ -n "${COMMON_SH_LOADED:-}" ]]; then
     return 0
 fi
 readonly COMMON_SH_LOADED=true
+source "$(dirname -- "${BASH_SOURCE[0]}")/ui.sh"
 
 # 公共函数库 - 统一错误处理和日志记录
 # 为所有脚本提供标准化的错误处理、日志记录和工具函数
@@ -359,8 +360,7 @@ init_script() {
 
 # 等待用户确认
 wait_for_user() {
-    echo ""
-    read -p "按回车键继续..." -r
+    kite_wait
 }
 
 # 检查Hysteria2是否已安装和配置

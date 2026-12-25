@@ -6,6 +6,7 @@ set -euo pipefail
 
 # 加载安全输入验证模块
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/ui.sh"
 if [[ -f "$script_dir/input-validation.sh" ]]; then
     source "$script_dir/input-validation.sh"
 else
@@ -14,8 +15,7 @@ fi
 
 # 等待用户确认
 wait_for_user() {
-    echo ""
-    read -p "按回车键继续..." -r
+    kite_wait
 }
 
 # 生成随机密码 (安全版本)
@@ -192,7 +192,7 @@ obfs:
     echo "1. 使用默认 (news.ycombinator.com)"
     echo "2. 自动测试选择最优域名"
     echo "3. 手动输入"
-    echo -n -e "${BLUE}请选择 [1-3]: ${NC}"
+    kite_prompt "请选择 [1-3]:"
     read -r masq_choice
     
     case $masq_choice in
@@ -267,7 +267,7 @@ configure_self_cert_mode() {
     echo "1. 使用默认 (cdn.jsdelivr.net)"
     echo "2. 自动测试选择最优域名"
     echo "3. 手动输入"
-    echo -n -e "${BLUE}请选择 [1-3]: ${NC}"
+    kite_prompt "请选择 [1-3]:"
     read -r domain_choice
     
     case $domain_choice in
@@ -895,8 +895,7 @@ EOF
 
 # 一键快速配置
 quick_setup_hysteria() {
-    echo -e "${CYAN}=== Hysteria2 一键快速配置 ===${NC}"
-    echo ""
+    kite_title "Hysteria2 一键快速配置"
 
     # 检查是否已安装
     if ! check_hysteria_installed; then
@@ -1036,8 +1035,7 @@ EOF
 
             # 显示配置信息
             echo ""
-            echo -e "${CYAN}=== 一键快速配置完成 ===${NC}"
-            echo ""
+            kite_title "一键快速配置完成"
             echo -e "${YELLOW}配置信息:${NC}"
             echo "服务器地址: $server_ip:443"
             echo "认证密码: $auth_password"
@@ -1148,10 +1146,10 @@ generate_hysteria_config() {
     echo ""
     echo -e "${BLUE}选择配置模式:${NC}"
     echo ""
-    echo -e "${GREEN}1.${NC} ACME 自动证书 (推荐，需要域名)"
-    echo -e "${GREEN}2.${NC} 自签名证书 (快速部署，无需域名)"
+    kite_item 1 "ACME 自动证书 (推荐，需要域名)"
+    kite_item 2 "自签名证书 (快速部署，无需域名)"
     echo ""
-    echo -n -e "${BLUE}请选择模式 [1-2]: ${NC}"
+    kite_prompt "请选择模式 [1-2]:"
     read -r config_mode
     
     case $config_mode in

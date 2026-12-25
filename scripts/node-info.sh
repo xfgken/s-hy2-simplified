@@ -58,9 +58,9 @@ configure_subscription() {
     fi
     configure_web_server_and_subscription || return 1
 
-    echo -e "${CYAN}=== 配置订阅地址 ===${NC}"
-    echo -e "${GREEN}1.${NC} 服务器 IP（默认）"
-    echo -e "${GREEN}2.${NC} 自有域名"
+    kite_title "配置订阅地址"
+    kite_item 1 "服务器 IP（默认）"
+    kite_item 2 "自有域名"
     read -r -p "选择地址 [1/2]：" address_mode || return 1
     case ${address_mode:-1} in
         1)
@@ -110,7 +110,7 @@ print_subscription_links() {
 }
 
 display_node_info() {
-    echo -e "${CYAN}=== 订阅链接 ===${NC}"
+    kite_title "订阅链接"
     if [[ ! -f /var/lib/s-hy2-sub/web.json ]]; then
         configure_subscription || { wait_for_user; return 0; }
     else
