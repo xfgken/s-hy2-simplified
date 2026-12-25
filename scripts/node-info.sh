@@ -52,7 +52,7 @@ refresh_subscriptions() {
 }
 
 configure_subscription() {
-    local host address_mode scheme_mode scheme web_port cert="" key="" suggested resolved
+    local host address_mode scheme_mode scheme web_port cert="" key="" suggested resolved confirm_ip
     if ! declare -F configure_web_server_and_subscription >/dev/null; then
         safe_source_script "$SCRIPT_DIR/install.sh" "安装脚本" || return 1
     fi
@@ -65,8 +65,22 @@ configure_subscription() {
     case ${address_mode:-1} in
         1)
             suggested=$(curl -4fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)
-            read -r -p "服务器 IP [${suggested:-请填写}]：" host || return 1
-            host=${host:-$suggested}
+            if [[ -n "$suggested" ]]; then
+                kite_field "检测到的服务器 IP" "$suggested"
+                while true; do
+                    kite_prompt "使用此 IP？[Y/n]"
+                    read -r confirm_ip || return 1
+                    case "$confirm_ip" in
+                        ""|[Yy]) host=$suggested; break ;;
+                        [Nn]) break ;;
+                        *) log_warn "请输入 Y 或 N" ;;
+                    esac
+                done
+            fi
+            if [[ -z "$host" ]]; then
+                kite_prompt "请输入服务器 IP："
+                read -r host || return 1
+            fi
             ;;
         2) read -r -p "订阅与节点域名：" host || return 1 ;;
         *) log_error "无效选项"; return 1 ;;
@@ -85,7 +99,12 @@ configure_subscription() {
             log_warn "未查到地址，请检查 DNS"
         fi
     fi
-    read -r -p "Clash 订阅协议 1. HTTP（默认） 2. HTTPS [1/2]：" scheme_mode || return 1
+    printf '\n'
+    kite_title "Clash 订阅协议"
+    kite_item 1 "HTTP（默认）"
+    kite_item 2 "HTTPS"
+    kite_prompt "选择协议 [1/2]："
+    read -r scheme_mode || return 1
     case ${scheme_mode:-1} in
         1) scheme=http; suggested=8080 ;;
         2)
