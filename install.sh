@@ -29,7 +29,7 @@ if [[ -f "$SCRIPT_DIR/scripts/secure-download.sh" ]]; then
 fi
 
 # 获取系统信息
-get_system_info() {
+get_installer_system_info() {
     if [[ -f /etc/os-release ]]; then
         # shellcheck source=/dev/null
         source /etc/os-release
@@ -42,7 +42,7 @@ get_system_info() {
 # 检查系统兼容性
 check_system_compatibility() {
     local system_info
-    system_info=$(get_system_info)
+    system_info=$(get_installer_system_info)
     read -r OS_ID VERSION_ID <<< "$system_info"
 
     # 静默检查，不输出信息
@@ -227,8 +227,7 @@ EOF
 # 显示安装后信息
 show_post_install_info() {
     echo ""
-    echo -e "${CYAN}=== Hysteria2 安装完成 ===${NC}"
-    echo ""
+    kite_title "Hysteria2 安装完成"
     echo "1. 配置 Hysteria2 服务"
     echo "   • 选择 '1. 安装与首次配置' 进入向导"
     echo ""
@@ -284,8 +283,7 @@ handle_install_failure() {
 
 # 主安装函数
 install_hysteria2() {
-    echo -e "${CYAN}=== Hysteria2 安装向导 ===${NC}"
-    echo ""
+    kite_title "Hysteria2 安装向导"
     
     # 检查是否已安装
     if command -v hysteria &> /dev/null; then

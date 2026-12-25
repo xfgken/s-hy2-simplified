@@ -109,6 +109,7 @@ check_script_integrity() {
     local required_scripts=(
         # "install.sh" (在根目录)
         "common.sh"
+        "ui.sh"
         "config.sh"
         "service.sh"
         "domain-test.sh"
@@ -135,38 +136,51 @@ check_script_integrity() {
     fi
 }
 
-# Fill the Kite letter shapes with printable single-column characters.
+# Compact text on very narrow terminals, a fixed wordmark otherwise.
 print_header() {
-    clear
-    printf '%b\033[1mKite%b · Hysteria 2\n' "$CYAN" "$NC"
+    kite_clear
+    if (( $(kite_columns) >= 29 )); then
+        printf '%b\033[1m' "$CYAN"
+        cat <<'KITE'
+##  ##  ##   ##
+## ##        ##     ####
+####    ##  #####  ##  ##
+## ##   ##   ##    ######
+##  ##  ##    ###   #####
+KITE
+        printf '%bKite · Hysteria 2 服务管理\n' "$NC"
+        kite_rule
+    else
+        kite_title "Kite · Hysteria 2"
+    fi
 }
 
-# 打印菜单
 print_menu() {
-    printf '\n%b菜单%b\n' "$YELLOW" "$NC"
-    printf '%b%s%b %s\n' \
-        "$CYAN" 1 "$NC" "安装与首次配置" \
-        "$CYAN" 2 "$NC" "查看订阅链接" \
-        "$CYAN" 3 "$NC" "端口管理" \
-        "$CYAN" 4 "$NC" "服务管理" \
-        "$CYAN" 5 "$NC" "防火墙管理" \
-        "$CYAN" 6 "$NC" "系统维护" \
-        "$CYAN" 7 "$NC" "用户管理" \
-        "$RED" 0 "$NC" "退出"
-    printf '%b请输入选项 [0–7]%b: ' "$BLUE" "$NC"
+    printf '\n'
+    kite_title "主菜单"
+    kite_item 1 "安装与首次配置"
+    kite_item 2 "查看订阅链接"
+    kite_item 3 "端口管理"
+    kite_item 4 "服务管理"
+    kite_item 5 "防火墙管理"
+    kite_item 6 "系统维护"
+    kite_item 7 "用户管理"
+    kite_item 0 "退出" "$RED"
+    kite_prompt "请输入选项 [0–7]:"
 }
 
 system_maintenance() {
     local item
-    echo -e "${CYAN}=== 系统维护 ===${NC}"
-    echo -e "${GREEN}1.${NC} 修改订阅地址或 HTTPS 证书"
-    echo -e "${GREEN}2.${NC} 域名管理"
-    echo -e "${GREEN}3.${NC} 证书管理"
-    echo -e "${GREEN}4.${NC} 更新 Hysteria2 核心"
-    echo -e "${GREEN}5.${NC} 卸载服务"
-    echo -e "${GREEN}6.${NC} 系统性能优化 (BBR)"
-    echo -e "${RED}0.${NC} 返回"
-    read -r -p "请选择：" item || return 0
+    kite_title "系统维护"
+    kite_item 1 "修改订阅地址或 HTTPS 证书"
+    kite_item 2 "域名管理"
+    kite_item 3 "证书管理"
+    kite_item 4 "更新 Hysteria2 核心"
+    kite_item 5 "卸载服务" "$RED"
+    kite_item 6 "系统性能优化 (BBR)"
+    kite_item 0 "返回" "$RED"
+    kite_prompt
+    read -r item || return 0
     case "$item" in
         1) if configure_subscription; then print_subscription_links; fi; wait_for_user ;;
         2) domain_management ;;
@@ -197,6 +211,7 @@ first_setup() {
     if check_hysteria_installed; then
         was_installed=1
     fi
+    kite_title "安装与首次配置"
     safe_source_script "$SCRIPT_DIR/install.sh" "安装脚本" || return 1
     if (( ! was_installed )) || [[ ! -f "$CONFIG_PATH" ]]; then
         new_config=1
@@ -299,12 +314,16 @@ apply_service_port() {
 port_management() {
     local current option desired
     current=$(subscription_tool listen-spec "$CONFIG_PATH") || { wait_for_user; return 0; }
-    echo -e "${CYAN}=== 端口管理 ===${NC}"
-    echo "当前监听：$current/udp"
-    echo -e "${GREEN}1.${NC} 设置单端口（关闭端口跳跃）"
-    echo -e "${GREEN}2.${NC} 启用或修改端口跳跃"
-    echo -e "${RED}0.${NC} 返回"
-    read -r -p "请选择：" option || return 0
+    kite_title "端口管理"
+    kite_field "HY2 监听端口" "${current%%-*}/UDP"
+    if [[ "$current" == *-* ]]; then
+        kite_field "端口跳跃范围" "$current"
+    fi
+    kite_item 1 "设置单端口（关闭端口跳跃）"
+    kite_item 2 "启用或修改端口跳跃"
+    kite_item 0 "返回" "$RED"
+    kite_prompt
+    read -r option || return 0
     case "$option" in
         1) read -r -p "UDP 端口 [${current%%-*}]：" desired || return 0
            desired=${desired:-${current%%-*}}
@@ -406,8 +425,7 @@ safe_source_script() {
 
 # 等待用户确认
 wait_for_user() {
-    echo ""
-    read -p "按回车键继续..." -r
+    kite_wait
 }
 
 # 安装 Hysteria2
@@ -469,9 +487,8 @@ manage_service() {
 # 域名管理 - 重构版本，分离ACME域名和伪装域名
 domain_management() {
     while true; do
-        clear
-        echo -e "${CYAN}=== 域名管理 ===${NC}"
-        echo ""
+        kite_clear
+        kite_title "域名管理"
 
         # 显示当前域名配置状态
         echo -e "${YELLOW}当前域名配置状态:${NC}"
@@ -499,12 +516,12 @@ domain_management() {
 
         echo ""
         echo -e "${YELLOW}域名管理选项:${NC}"
-        echo -e "${GREEN}1.${NC} ACME域名管理"
-        echo -e "${GREEN}2.${NC} 伪装域名管理"
-        echo -e "${GREEN}3.${NC} 测试域名连通性"
-        echo -e "${RED}0.${NC} 返回主菜单"
+        kite_item 1 "ACME域名管理"
+        kite_item 2 "伪装域名管理"
+        kite_item 3 "测试域名连通性"
+        kite_item 0 "返回主菜单" "$RED"
         echo ""
-        echo -n -e "${BLUE}请选择操作 [0-3]: ${NC}"
+        kite_prompt "请选择操作 [0-3]:"
         read -r choice
 
         case $choice in
@@ -523,9 +540,8 @@ domain_management() {
 # ACME域名管理
 acme_domain_management() {
     while true; do
-        clear
-        echo -e "${CYAN}=== ACME域名管理 ===${NC}"
-        echo ""
+        kite_clear
+        kite_title "ACME域名管理"
         echo -e "${BLUE}ACME域名用于申请SSL证书，需要域名解析到本服务器${NC}"
         echo ""
 
@@ -540,12 +556,12 @@ acme_domain_management() {
 
         echo ""
         echo -e "${YELLOW}ACME域名选项:${NC}"
-        echo -e "${GREEN}1.${NC} 设置ACME域名"
-        echo -e "${GREEN}2.${NC} 验证域名解析"
-        echo -e "${GREEN}3.${NC} 删除ACME域名配置"
-        echo -e "${RED}0.${NC} 返回上级菜单"
+        kite_item 1 "设置ACME域名"
+        kite_item 2 "验证域名解析"
+        kite_item 3 "删除ACME域名配置"
+        kite_item 0 "返回上级菜单" "$RED"
         echo ""
-        echo -n -e "${BLUE}请选择操作 [0-3]: ${NC}"
+        kite_prompt "请选择操作 [0-3]:"
         read -r choice
 
         case $choice in
@@ -564,9 +580,8 @@ acme_domain_management() {
 # 伪装域名管理
 masquerade_domain_management() {
     while true; do
-        clear
-        echo -e "${CYAN}=== 伪装域名管理 ===${NC}"
-        echo ""
+        kite_clear
+        kite_title "伪装域名管理"
         echo -e "${BLUE}伪装域名用于TLS握手，提高连接的隐蔽性${NC}"
         echo ""
 
@@ -584,12 +599,12 @@ masquerade_domain_management() {
 
         echo ""
         echo -e "${YELLOW}伪装域名选项:${NC}"
-        echo -e "${GREEN}1.${NC} 手动设置伪装域名"
-        echo -e "${GREEN}2.${NC} 自动测试选择最佳伪装域名"
-        echo -e "${GREEN}3.${NC} 删除伪装域名配置"
-        echo -e "${RED}0.${NC} 返回上级菜单"
+        kite_item 1 "手动设置伪装域名"
+        kite_item 2 "自动测试选择最佳伪装域名"
+        kite_item 3 "删除伪装域名配置"
+        kite_item 0 "返回上级菜单" "$RED"
         echo ""
-        echo -n -e "${BLUE}请选择操作 [0-3]: ${NC}"
+        kite_prompt "请选择操作 [0-3]:"
         read -r choice
 
         case $choice in
@@ -607,9 +622,7 @@ masquerade_domain_management() {
 
 # 测试域名连通性
 test_domain_connectivity() {
-    echo ""
-    echo -e "${BLUE}测试域名连通性${NC}"
-    echo ""
+    kite_title "测试域名连通性"
     
     # 测试ACME域名
     if [[ -f "$SERVER_DOMAIN_CONFIG" ]]; then
@@ -771,23 +784,22 @@ test_masquerade_connectivity() {
 # 证书管理
 certificate_management() {
     while true; do
-        clear
-        echo -e "${CYAN}=== 证书管理 ===${NC}"
-        echo ""
+        kite_clear
+        kite_title "证书管理"
         
         # 检查当前证书状态
         show_certificate_status
         
         echo ""
         echo -e "${YELLOW}证书管理选项:${NC}"
-        echo -e "${GREEN}1.${NC} 生成自签名证书"
-        echo -e "${GREEN}2.${NC} 上传自定义证书"
-        echo -e "${GREEN}3.${NC} 查看证书信息"
-        echo -e "${GREEN}4.${NC} 删除证书文件"
-        echo -e "${GREEN}5.${NC} 证书文件路径管理"
-        echo -e "${RED}0.${NC} 返回主菜单"
+        kite_item 1 "生成自签名证书"
+        kite_item 2 "上传自定义证书"
+        kite_item 3 "查看证书信息"
+        kite_item 4 "删除证书文件" "$RED"
+        kite_item 5 "证书文件路径管理"
+        kite_item 0 "返回主菜单" "$RED"
         echo ""
-        echo -n -e "${BLUE}请选择操作 [0-5]: ${NC}"
+        kite_prompt "请选择操作 [0-5]:"
         read -r choice
 
         case $choice in
@@ -848,9 +860,7 @@ show_certificate_status() {
 
 # 生成自签名证书
 generate_self_signed_cert() {
-    echo ""
-    echo -e "${BLUE}生成自签名证书${NC}"
-    echo ""
+    kite_title "生成自签名证书"
     
     # 获取域名
     echo -n -e "${YELLOW}请输入证书域名 (留空使用服务器IP): ${NC}"
@@ -901,9 +911,7 @@ generate_self_signed_cert() {
 
 # 上传自定义证书
 upload_custom_cert() {
-    echo ""
-    echo -e "${BLUE}上传自定义证书${NC}"
-    echo ""
+    kite_title "导入自定义证书"
     echo "请提供证书文件路径："
     echo ""
     
@@ -1019,9 +1027,7 @@ update_tls_config() {
 
 # 查看证书信息
 show_certificate_info() {
-    echo ""
-    echo -e "${BLUE}证书详细信息${NC}"
-    echo ""
+    kite_title "证书详细信息"
     
     if [[ ! -f "$CONFIG_PATH" ]]; then
         log_error "配置文件不存在"
@@ -1078,9 +1084,7 @@ show_certificate_info() {
 
 # 删除证书文件
 remove_certificate_files() {
-    echo ""
-    echo -e "${YELLOW}删除证书文件${NC}"
-    echo ""
+    kite_title "删除证书文件"
     
     # 列出可删除的证书文件
     local cert_files=()
@@ -1103,7 +1107,7 @@ remove_certificate_files() {
     done
     echo "0. 取消"
     echo ""
-    echo -n -e "${BLUE}请选择要删除的证书 [0-${#cert_files[@]}]: ${NC}"
+    kite_prompt "请选择要删除的证书 [0-${#cert_files[@]}]:"
     read -r choice
     
     if [[ "$choice" == "0" ]]; then
@@ -1148,9 +1152,7 @@ remove_certificate_files() {
 
 # 证书文件路径管理
 manage_certificate_paths() {
-    echo ""
-    echo -e "${BLUE}证书文件路径管理${NC}"
-    echo ""
+    kite_title "证书文件路径"
     
     if [[ ! -f "$CONFIG_PATH" ]]; then
         log_error "配置文件不存在"
@@ -1179,7 +1181,7 @@ manage_certificate_paths() {
     echo "3. 同时修改证书和私钥路径"
     echo "0. 返回"
     echo ""
-    echo -n -e "${BLUE}请选择操作 [0-3]: ${NC}"
+    kite_prompt "请选择操作 [0-3]:"
     read -r choice
     
     case $choice in
@@ -1416,29 +1418,28 @@ get_server_domain() {
 # 配置管理
 config_management() {
     while true; do
-        clear
-        echo -e "${CYAN}=== 配置管理 ===${NC}"
-        echo ""
+        kite_clear
+        kite_title "配置管理"
         
         if [[ ! -f "$CONFIG_PATH" ]]; then
             echo -e "${YELLOW}未找到配置文件${NC}"
             echo ""
-            echo -e "${GREEN}1.${NC} 返回主菜单"
+            kite_item 1 "返回主菜单"
             echo -n -e "${BLUE}请选择: ${NC}"
             read -r choice
             break
         fi
         
         echo -e "${YELLOW}配置管理选项:${NC}"
-        echo -e "${GREEN}1.${NC} 查看当前配置"
-        echo -e "${GREEN}2.${NC} 修改认证密码"
-        echo -e "${GREEN}3.${NC} 修改端口设置"
-        echo -e "${GREEN}4.${NC} 修改混淆设置"
-        echo -e "${GREEN}5.${NC} 端口跳跃配置"
-        echo -e "${GREEN}6.${NC} 打开配置文件编辑"
-        echo -e "${RED}0.${NC} 返回主菜单"
+        kite_item 1 "查看当前配置"
+        kite_item 2 "修改认证密码"
+        kite_item 3 "修改端口设置"
+        kite_item 4 "修改混淆设置"
+        kite_item 5 "端口跳跃配置"
+        kite_item 6 "打开配置文件编辑"
+        kite_item 0 "返回主菜单" "$RED"
         echo ""
-        echo -n -e "${BLUE}请选择操作 [0-6]: ${NC}"
+        kite_prompt "请选择操作 [0-6]:"
         read -r choice
         
         case $choice in
@@ -1476,9 +1477,9 @@ show_node_info() {
 view_current_config() {
     echo ""
     echo -e "${BLUE}当前配置文件内容:${NC}"
-    echo -e "${CYAN}================================${NC}"
+    kite_rule
     cat "$CONFIG_PATH"
-    echo -e "${CYAN}================================${NC}"
+    kite_rule
     wait_for_user
 }
 
@@ -1701,9 +1702,8 @@ obfs:\\
 # 端口跳跃配置管理
 manage_port_hopping() {
     while true; do
-        clear
-        echo -e "${CYAN}=== 端口跳跃配置管理 ===${NC}"
-        echo ""
+        kite_clear
+        kite_title "端口跳跃配置管理"
         
         # 显示当前端口跳跃状态
         echo -e "${YELLOW}当前端口跳跃状态:${NC}"
@@ -1724,13 +1724,13 @@ manage_port_hopping() {
         
         echo ""
         echo -e "${YELLOW}端口跳跃管理选项:${NC}"
-        echo -e "${GREEN}1.${NC} 启用端口跳跃"
-        echo -e "${GREEN}2.${NC} 修改端口跳跃配置"
-        echo -e "${GREEN}3.${NC} 禁用端口跳跃"
-        echo -e "${GREEN}4.${NC} 查看端口跳跃详情"
-        echo -e "${RED}0.${NC} 返回上级菜单"
+        kite_item 1 "启用端口跳跃"
+        kite_item 2 "修改端口跳跃配置"
+        kite_item 3 "禁用端口跳跃"
+        kite_item 4 "查看端口跳跃详情"
+        kite_item 0 "返回上级菜单" "$RED"
         echo ""
-        echo -n -e "${BLUE}请选择操作 [0-4]: ${NC}"
+        kite_prompt "请选择操作 [0-4]:"
         read -r choice
         
         case $choice in
@@ -1904,13 +1904,13 @@ disable_port_hopping() {
         
         echo ""
         echo -e "${YELLOW}禁用选项:${NC}"
-        echo -e "${GREEN}1.${NC} 禁用当前监听端口的端口跳跃"
-        echo -e "${GREEN}2.${NC} 禁用指定目标端口的端口跳跃"  
-        echo -e "${GREEN}3.${NC} 按行号禁用特定规则"
-        echo -e "${GREEN}4.${NC} 禁用所有端口跳跃规则"
-        echo -e "${RED}0.${NC} 取消操作"
+        kite_item 1 "禁用当前监听端口的端口跳跃"
+        kite_item 2 "禁用指定目标端口的端口跳跃"
+        kite_item 3 "按行号禁用特定规则"
+        kite_item 4 "禁用所有端口跳跃规则"
+        kite_item 0 "取消操作" "$RED"
         echo ""
-        echo -n -e "${BLUE}请选择操作 [0-4]: ${NC}"
+        kite_prompt "请选择操作 [0-4]:"
         read -r choice
         
         case $choice in
@@ -2123,7 +2123,7 @@ show_port_hopping_details() {
         echo ""
         
         # 显示系统中所有的端口跳跃配置
-        echo -e "${CYAN}=== 系统端口跳跃配置概览 ===${NC}"
+        kite_title "系统端口跳跃配置概览"
         
         # 显示所有 REDIRECT 到端口的 iptables 规则
         echo -e "${YELLOW}所有 iptables REDIRECT 规则:${NC}"
@@ -2165,7 +2165,7 @@ show_port_hopping_details() {
         fi
         
         echo ""
-        echo -e "${CYAN}=== 当前监听端口配置状态 ===${NC}"
+        kite_title "当前监听端口配置状态"
         
         if check_port_hopping_status; then
             echo -e "${YELLOW}端口跳跃状态:${NC} ${GREEN}已启用${NC}"
@@ -2202,7 +2202,7 @@ show_port_hopping_details() {
         fi
         
         echo ""
-        echo -e "${CYAN}=== 完整 iptables-save 输出 ===${NC}"
+        kite_title "完整 iptables-save 输出"
         echo -e "${YELLOW}完整的 NAT 表规则 (类似 sudo iptables-save):${NC}"
         iptables-save -t nat 2>/dev/null | grep -E "(PREROUTING|REDIRECT)" || echo "无法获取完整规则信息"
         
@@ -2225,7 +2225,7 @@ edit_config_file() {
     echo "3. 使用系统默认编辑器"
     echo "0. 返回"
     echo ""
-    echo -n -e "${BLUE}请选择编辑器: ${NC}"
+    kite_prompt "请选择编辑器:"
     read -r editor_choice
     
     # 备份配置文件
@@ -2284,22 +2284,13 @@ edit_config_file() {
 
 # 卸载服务
 uninstall_hysteria() {
-    clear
-    echo -e "${CYAN}=== Hysteria2 卸载向导 ===${NC}"
-    echo ""
-    
-    echo -e "${YELLOW}卸载选项:${NC}"
-    echo -e "${GREEN}1.${NC} 卸载hy2及其相关配置文件"
-    echo -e "${GREEN}2.${NC} 卸载删除所有脚本相关的程序和依赖和插件，但是保留脚本"
-    echo -e "${GREEN}3.${NC} 完全卸载，删除所有程序，依赖插件和配置文件，包括脚本"
-    echo -e "${RED}0.${NC} 取消"
-    echo ""
-    echo -e "${CYAN}说明:${NC}"
-    echo "选项1: 卸载 Hysteria2 程序和配置文件"
-    echo "选项2: 卸载所有相关依赖(包括订阅链接依赖)，保留管理脚本"
-    echo "选项3: 完全清理所有内容，包括管理脚本本身"
-    echo ""
-    echo -n -e "${BLUE}请选择卸载方式 [0-3]: ${NC}"
+    kite_clear
+    kite_title "Hysteria2 卸载向导"
+    kite_item 1 "卸载 HY2 及配置" "$RED"
+    kite_item 2 "卸载依赖，保留管理脚本" "$RED"
+    kite_item 3 "完全卸载，包括管理脚本" "$RED"
+    kite_item 0 "取消"
+    kite_prompt "请选择卸载方式 [0–3]:"
     read -r uninstall_choice
     
     case $uninstall_choice in
@@ -2636,9 +2627,8 @@ cleanup_port_hopping() {
 
 # 关于脚本 - 增强版本
 about_script() {
-    clear
-    echo -e "${CYAN}=== 关于 Hysteria2 配置管理脚本 ===${NC}"
-    echo ""
+    kite_clear
+    kite_title "关于 Hysteria2 配置管理脚本"
     echo -e "${YELLOW}基本信息:${NC}"
     echo "脚本名称: S-Hy2 Manager"
     echo "版本: 1.1.2"

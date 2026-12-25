@@ -1,8 +1,7 @@
 #!/bin/bash
 
 # Kite 一键安装脚本
-# 使用方法: curl -fsSL https://raw.githubusercontent.com/Xiaofei-Z/s-hy2/main/quick-install.sh | sudo bash
-# 调试模式: curl -fsSL https://raw.githubusercontent.com/Xiaofei-Z/s-hy2/main/quick-install.sh | sudo bash -s -- --debug
+# 从仓库完整解包后运行。安装或更新命令见 README.md。
 
 # 检查是否启用调试模式
 if [[ "$1" == "--debug" ]]; then
@@ -47,13 +46,23 @@ LOCAL_SOURCE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_URL="https://github.com/Xiaofei-Z/s-hy2"
 RAW_URL="https://raw.githubusercontent.com/Xiaofei-Z/s-hy2/main"
 
-# 打印标题
+if [[ -r "$LOCAL_SOURCE/scripts/ui.sh" ]]; then
+    source "$LOCAL_SOURCE/scripts/ui.sh"
+fi
+
+installer_title() {
+    if declare -F kite_title >/dev/null; then
+        kite_title "$1"
+    else
+        printf '%b\033[1m%s%b\n' "$CYAN" "$1" "$NC"
+    fi
+}
+
 print_header() {
-    clear
-    echo -e "${CYAN}================================================${NC}"
-    echo -e "${CYAN}    Kite 一键安装${NC}"
-    echo -e "${CYAN}================================================${NC}"
-    echo ""
+    if declare -F kite_clear >/dev/null; then
+        kite_clear
+    fi
+    installer_title "Kite · 安装"
 }
 
 # 检查是否为 root 用户
@@ -270,43 +279,11 @@ EOF
     fi
 }
 
-# 显示安装完成信息
+# 显示已安装的管理脚本。
 show_completion() {
-    echo ""
-    echo -e "${CYAN}================================================${NC}"
-    echo -e "${CYAN}    Kite 安装完成!${NC}"
-    echo -e "${CYAN}================================================${NC}"
-    echo ""
-    echo -e "${GREEN}安装位置:${NC} $INSTALL_DIR"
-    echo -e "${GREEN}命令快捷方式:${NC} kite"
-    echo ""
-    echo -e "${YELLOW}使用方法:${NC}"
-    echo "  方式1: 快捷命令 (推荐)"
-    echo "    sudo kite"
-    echo ""
-    echo "  方式2: 完整命令"
-    echo "    sudo hy2-manager"
-    echo ""
-    echo -e "${YELLOW}功能特性:${NC}"
-    echo "  ✓ 一键安装/卸载 Hysteria2"
-    echo "  ✓ 一键快速配置 (自签名证书+混淆+端口跳跃)"
-    echo "  ✓ 手动配置 (ACME/自签名证书)"
-    echo "  ✓ 智能伪装域名选择"
-    echo "  ✓ 服务管理和监控"
-    echo "  ✓ 节点信息和订阅链接生成"
-    echo "  ✓ 配置管理和证书管理"
-    echo "  ✓ 防火墙智能管理"
-    echo "  ✓ 出站代理配置"
-    echo "  ✓ 性能监控和优化"
-    echo "  ✓ 部署后安全检查"
-    echo ""
-    echo -e "${YELLOW}快速开始:${NC}"
-    echo "1. 运行: sudo kite"
-    echo "2. 选择 '1. 安装与首次配置'"
-    echo "3. 选择 '2. 查看订阅链接' 或 '7. 用户管理'"
-    echo ""
-    echo -e "${BLUE}现在可以运行 'sudo kite' 开始使用!${NC}"
-    echo ""
+    printf '\n'
+    installer_title "Kite 管理脚本已就绪"
+    printf '安装目录: %s\n打开菜单: sudo kite\n' "$INSTALL_DIR"
 }
 
 # 检查网络连接
@@ -391,21 +368,14 @@ main() {
             python3 "$INSTALL_DIR/scripts/subscription.py" refresh /etc/hysteria/config.yaml ||
                 echo "脚本已更新，订阅刷新失败，请在 Kite 中重试。"
         fi
-        echo "Kite 已更新。运行 sudo kite 打开管理菜单。"
+        installer_title "Kite 更新完成"
+        echo "打开菜单: sudo kite"
         return 0
     fi
 
     print_header
 
-    echo -e "${YELLOW}即将安装 Kite${NC}"
-    echo ""
-    echo -e "${BLUE}此脚本将会:${NC}"
-    echo "• 检测系统环境"
-    echo "• 安装必要依赖"
-    echo "• 下载脚本文件"
-    echo "• 创建快捷命令 'kite'"
-    echo "• 设置执行权限"
-    echo ""
+    echo "安装依赖、管理脚本和 kite 命令。"
 
     # 使用改进的确认函数
     confirm_installation "$1"

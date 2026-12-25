@@ -1,18 +1,28 @@
 # Kite
 
-基于 [Xiaofei-Z/s-hy2](https://github.com/Xiaofei-Z/s-hy2) 的 `e6ee7b3`。沿用原项目的 Bash 管理菜单和颜色，由官方 Hysteria 2 核心转发。
+基于 [Xiaofei-Z/s-hy2](https://github.com/Xiaofei-Z/s-hy2) 的 `e6ee7b3`。Kite 提供统一的终端管理界面，由官方 Hysteria 2 核心转发。
 
 ## 安装
 
-解压源码包，在解压目录执行：
+### 新服务器一键安装
+
+SSH 登录 VPS 后，复制整行执行：
 
 ```bash
-sudo bash quick-install.sh
+(d=$(mktemp -d) && trap 'rm -rf -- "$d"' EXIT && curl -fsSL https://codeload.github.com/xfgken/s-hy2-simplified/tar.gz/refs/heads/main -o "$d/kite.tar.gz" && tar -xzf "$d/kite.tar.gz" --strip-components=1 -C "$d" && sudo bash "$d/quick-install.sh")
+```
+
+### 已安装服务器一键更新
+
+退出 Kite 后，在 VPS 复制整行执行：
+
+```bash
+(d=$(mktemp -d) && trap 'rm -rf -- "$d"' EXIT && curl -fsSL https://codeload.github.com/xfgken/s-hy2-simplified/tar.gz/refs/heads/main -o "$d/kite.tar.gz" && tar -xzf "$d/kite.tar.gz" --strip-components=1 -C "$d" && sudo bash "$d/quick-install.sh" --update && sudo kite)
 ```
 
 脚本会补齐依赖，把管理器安装到 `/opt/s-hy2`，并在有交互终端时进入安装向导。之后运行 `sudo kite`。已有 VPS 若在使用原版脚本或不同的订阅分发器，请先核对正在占用的 TCP 端口。
 
-首次向导先设置首个账号（`Hysteria2-` 后填写字母或数字），再选择服务器公网 IP 或域名，填入 HY2 UDP 端口，选择 HTTP 或 HTTPS 订阅。默认 HY2 UDP 443，HTTP TCP 8080，HTTPS TCP 8443。已有 HY2 服务沿用当前配置和证书。首次新建 HY2 配置时，会复用已有自签证书，或创建有效期 36,500 天的证书。
+首次向导先设置首个账号（`Hysteria2-` 后填写字母或数字），再设置 HY2 UDP 端口、服务器公网 IP 或域名及 HTTP／HTTPS 订阅。默认 HY2 UDP 443，HTTP TCP 8080，HTTPS TCP 8443。已有 HY2 服务沿用当前配置和证书。首次新建 HY2 配置时，会复用已有自签证书，或创建有效期 36,500 天的证书。
 
 HTTPS 订阅可以填写自己的证书链和私钥，或输入 `self` 生成一张独立的自签证书。客户端必须信任订阅网站的证书。两套证书互相独立。HTTP 订阅响应含节点密码，线上日常使用建议使用可信 HTTPS。
 
