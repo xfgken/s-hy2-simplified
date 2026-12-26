@@ -13,7 +13,7 @@ import termios
 import tty
 import unicodedata
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 import yaml
@@ -41,19 +41,40 @@ def load_json(path, default):
     return json.loads(path.read_text()) if path.is_file() else default
 
 
-def api(settings, endpoint, timeout=0.4):
-    address = settings.get("listen", "")
-    bind, _, port = address.rpartition(":")
+def stats_address(settings):
+    if not isinstance(settings, dict):
+        raise ValueError("trafficStats 必须为 YAML 映射")
+    bind, _, port = settings.get("listen", "").rpartition(":")
     ip = {"127.0.0.1": bind, "[::1]": bind, "": "127.0.0.1",
           "0.0.0.0": "127.0.0.1", "[::]": "[::1]"}.get(bind)
-    if not ip or not settings.get("secret"):
+    if not ip or not settings.get("listen") or not settings.get("secret"):
         raise ValueError("统计接口必须可从本机访问并设置密钥")
-    request = Request(f"http://{ip}:{sub.require_port(port)}/{endpoint}",
+    return f"{ip}:{sub.require_port(port)}"
+
+
+def api(settings, endpoint, timeout=0.4):
+    address = stats_address(settings)
+    request = Request(f"http://{address}/{endpoint}",
                       headers={"Authorization": settings["secret"]})
-    with OPENER.open(request, timeout=timeout) as result:
-        data = json.load(result)
+    try:
+        with OPENER.open(request, timeout=timeout) as result:
+            data = json.load(result)
+    except HTTPError as error:
+        if error.code in (401, 403):
+            raise ValueError("统计接口拒绝认证，请核对运行中的配置与统计密钥") from error
+        raise ValueError(f"统计接口返回 HTTP {error.code}") from error
+    except (URLError, TimeoutError) as error:
+        raise ValueError(f"无法读取本机统计接口 {address}：连接失败或超时") from error
     if not isinstance(data, dict):
         raise ValueError("统计接口返回的数据无效")
+    if endpoint == "online":
+        valid = all(type(count) is int and count >= 0 for count in data.values())
+    else:
+        valid = all(isinstance(counter, dict) and
+                    all(type(counter.get(key)) is int and counter[key] >= 0 for key in ("tx", "rx"))
+                    for counter in data.values())
+    if not valid:
+        raise ValueError("统计接口返回的计数无效")
     return data
 
 
@@ -114,9 +135,10 @@ def write_config(raw, changes):
 def wait_for_stats(stats, service):
     for attempt in range(10):
         try:
+            api(stats, "online")
             sample(stats, service)
             return
-        except (URLError, ValueError):
+        except (OSError, ValueError):
             if attempt == 9:
                 raise
             time.sleep(0.3)
@@ -146,6 +168,87 @@ WantedBy=timers.target
 """, 0o644)
     sub.run("systemctl", "daemon-reload")
     sub.run("systemctl", "enable", "--now", TIMER)
+
+
+def setup_stats(path, service):
+    with sub.locked("users.lock"):
+        raw, config = read_config(path)
+        stats = config.get("trafficStats")
+        auth = config.get("auth") or {}
+        if not stats and auth.get("type") != "userpass":
+            return
+
+        changed = False
+        if not stats:
+            stats = sub.new_stats()
+            changed = True
+        elif isinstance(stats, dict) and not stats.get("secret"):
+            if not stats.get("listen", "").startswith(("127.0.0.1:", "[::1]:")):
+                raise ValueError("缺少统计密钥，请先在配置中设置本机统计地址和密钥")
+            stats = {**stats, "secret": secrets.token_urlsafe(32)}
+            changed = True
+
+        stats_address(stats)
+        if changed:
+            sub.save(path, write_config(raw, {"trafficStats": stats}), 0o600, preserve_mode=True)
+        else:
+            try:
+                api(stats, "online")
+                sample(stats, service)
+            except (OSError, ValueError) as error:
+                print(f"{error}，重启 Hysteria 2 并验证统计接口。", flush=True)
+            else:
+                enable_timer(path, service)
+                print("在线状态和流量统计已就绪。")
+                return
+
+        restarted = False
+        try:
+            check_access(path, service)
+            restarted = True
+            sub.run("systemctl", "restart", service)
+            wait_for_stats(stats, service)
+            enable_timer(path, service)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            if changed:
+                sub.save(path, raw, 0o600, preserve_mode=True)
+                if restarted:
+                    sub.run("systemctl", "restart", service)
+            raise
+        print("在线状态和流量统计已就绪。")
+
+
+def configure_bandwidth(path, service, up, down):
+    with sub.locked("users.lock"):
+        raw, config = read_config(path)
+        if not all(re.fullmatch(r"[0-9]{1,9}", speed) for speed in (up, down)):
+            raise ValueError("带宽必须为非负整数")
+        updated = write_config(raw, {"bandwidth": {
+            "up": f"{int(up)} mbps", "down": f"{int(down)} mbps",
+        }})
+        if updated == raw:
+            return
+        stats = config.get("trafficStats") or {}
+        active = subprocess.run(["systemctl", "is-active", "--quiet", service]).returncode == 0
+        if stats and active:
+            try:
+                sample(stats, service)
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                print(f"重启前未能保存最新流量：{error}")
+        sub.save(path, updated, 0o600, preserve_mode=True)
+        try:
+            check_access(path, service)
+            if active:
+                sub.run("systemctl", "restart", service)
+                if stats:
+                    wait_for_stats(stats, service)
+                else:
+                    sub.run("systemctl", "is-active", "--quiet", service)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            sub.save(path, raw, 0o600, preserve_mode=True)
+            if active:
+                sub.run("systemctl", "restart", service)
+            raise
 
 
 def add_user(path, service, suffix, accept_migration):
@@ -379,8 +482,8 @@ def account_rows(path, service, auth, keys, columns=80):
         try:
             observed = api(stats, "online")
             online = {user.lower(): count for user, count in observed.items()}
-        except (OSError, ValueError):
-            rows.append("在线状态暂不可用")
+        except (OSError, ValueError) as error:
+            rows.append(f"在线统计：{error}")
         try:
             total = sample(stats, service, persist=False)
         except (OSError, ValueError, subprocess.CalledProcessError):
@@ -547,7 +650,7 @@ def menu(path, service):
 
 if __name__ == "__main__":
     try:
-        action, config_file, name = sys.argv[1:]
+        action, config_file, name, *options = sys.argv[1:]
         path = Path(config_file)
         if action == "links-all":
             show_all_links(path)
@@ -557,14 +660,16 @@ if __name__ == "__main__":
             menu(path, name)
         elif action == "check":
             check_access(path, name)
-        elif action in ("collect", "enable"):
+        elif action in ("setup-stats", "enable"):
+            setup_stats(path, name)
+        elif action == "bandwidth":
+            configure_bandwidth(path, name, *options)
+        elif action == "collect":
             _, config = read_config(path)
-            if action == "enable":
-                wait_for_stats(config["trafficStats"], name)
-                enable_timer(path, name)
-            else:
-                sample(config["trafficStats"], name)
+            sample(config["trafficStats"], name)
     except (EOFError, KeyboardInterrupt):
         pass
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, yaml.YAMLError) as error:
+    except yaml.YAMLError:
+        sys.exit("用户管理失败：Hysteria YAML 无法解析")
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         sys.exit(f"用户管理失败：{error}")

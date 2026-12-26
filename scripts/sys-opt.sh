@@ -112,7 +112,8 @@ EOF
     if sysctl --system >/dev/null 2>&1; then
         log_success "网络内核参数优化成功"
     else
-        log_warn "网络内核参数应用可能不完整，建议重启服务器"
+        log_warn "部分网络参数无法应用。请检查 sysctl 输出和 VPS 内核支持。"
+        return 1
     fi
 }
 
@@ -131,18 +132,20 @@ EOF
     log_info "已更新系统限制: $LIMITS_CONF"
 
     # 2. 针对 Systemd 服务的限制
-    if [[ -f "/etc/systemd/system/hysteria-server.service" ]]; then
-        if ! grep -q "LimitNOFILE" /etc/systemd/system/hysteria-server.service; then
+    local service_unit
+    service_unit=$(systemctl show -p FragmentPath --value "$SERVICE_NAME") || return 1
+    if [[ "$service_unit" == /etc/systemd/system/* && -f "$service_unit" ]]; then
+        if ! grep -q "LimitNOFILE" "$service_unit"; then
             # 在 [Service] 块后添加 LimitNOFILE
-            sed -i '/\[Service\]/a LimitNOFILE=1048576' /etc/systemd/system/hysteria-server.service
-            systemctl daemon-reload
+            sed -i '/\[Service\]/a LimitNOFILE=1048576' "$service_unit" || return 1
+            systemctl daemon-reload || return 1
             log_success "已添加 LimitNOFILE 到服务配置"
             
             # 询问重启
             echo -n -e "${YELLOW}是否重启服务以应用更改? [Y/n]: ${NC}"
             read -r restart
             if [[ ! $restart =~ ^[Nn]$ ]]; then
-                systemctl restart hysteria-server
+                systemctl restart "$SERVICE_NAME" || return 1
                 log_success "服务已重启"
             fi
         else
@@ -208,51 +211,21 @@ verify_optimization() {
 
 # 配置带宽
 configure_bandwidth() {
-    echo ""
-    log_info "配置服务器带宽限制..."
-    echo -e "${BLUE}配置带宽有助于 Hysteria2 更好地进行拥塞控制 (Brutal算法)${NC}"
-    echo -e "${YELLOW}请根据服务器实际带宽情况填写，填写 0 则不限制${NC}"
-    
-    echo -n -e "${BLUE}上传带宽 (Mbps) [默认: 100]: ${NC}"
-    read -r up_mbps
-    up_mbps=${up_mbps:-100}
-    
-    echo -n -e "${BLUE}下载带宽 (Mbps) [默认: 100]: ${NC}"
-    read -r down_mbps
-    down_mbps=${down_mbps:-100}
-    
-    if [[ "$up_mbps" =~ ^[0-9]+$ ]] && [[ "$down_mbps" =~ ^[0-9]+$ ]]; then
-        # 检查配置文件是否存在
-        local config_file="/etc/hysteria/config.yaml"
-        if [[ -f "$config_file" ]]; then
-            # 备份配置文件
-            cp "$config_file" "${config_file}.bak"
-            
-            # 检查是否已存在带宽配置
-            if grep -q "bandwidth:" "$config_file"; then
-                # 使用 sed 替换已有的带宽配置块
-                # 注意：这里假设带宽配置块格式标准，如果格式复杂可能需要更复杂的逻辑
-                sed -i '/bandwidth:/,+2d' "$config_file"
-            fi
-            
-            # 添加新的带宽配置
-            # 找到 listen: 行，在后面添加带宽配置
-            sed -i "/listen:/a bandwidth:\n  up: ${up_mbps} mbps\n  down: ${down_mbps} mbps" "$config_file"
-            
-            log_success "带宽配置已更新: 上传 ${up_mbps} Mbps, 下载 ${down_mbps} Mbps"
-            
-            # 询问是否重启服务
-            echo -n -e "${YELLOW}是否重启服务以应用更改? [Y/n]: ${NC}"
-            read -r restart
-            if [[ ! $restart =~ ^[Nn]$ ]]; then
-                systemctl restart hysteria-server
-                log_success "服务已重启"
-            fi
-        else
-            log_error "未找到配置文件: $config_file"
-        fi
+    local up_mbps down_mbps apply
+    kite_title "Hysteria 2 带宽限制"
+    printf '%s\n' "单位 Mbps，每客户端生效。输入 0 表示不限制。"
+    kite_prompt "上传 [0]:"
+    read -r up_mbps || return 1
+    kite_prompt "下载 [0]:"
+    read -r down_mbps || return 1
+    kite_prompt "保存设置并重启正在运行的 HY2？[y/N]"
+    read -r apply || return 1
+    [[ "$apply" == [Yy] ]] || return 0
+    if python3 "$SCRIPTS_DIR/users.py" bandwidth "$CONFIG_PATH" "$SERVICE_NAME" "${up_mbps:-0}" "${down_mbps:-0}"; then
+        log_success "HY2 带宽配置已保存"
     else
-        log_error "带宽输入无效，请输入数字"
+        log_error "带宽配置未能应用"
+        return 1
     fi
 }
 
@@ -284,7 +257,7 @@ sys_optimization_menu() {
         
         echo ""
         echo -e "${YELLOW}优化选项:${NC}"
-        kite_item 1 "执行全面优化 (推荐)"
+        kite_item 1 "应用系统网络与连接参数"
         kite_item 2 "配置带宽限制 (拥塞控制)"
         kite_item 3 "仅开启 BBR"
         kite_item 4 "仅优化 UDP 缓冲区"
@@ -298,7 +271,6 @@ sys_optimization_menu() {
             1)
                 apply_sysctl_optimizations
                 optimize_ulimit
-                configure_bandwidth
                 verify_optimization
                 wait_for_user
                 ;;

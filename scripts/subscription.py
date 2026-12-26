@@ -170,18 +170,16 @@ def user_token(settings, user):
     return hmac.new(key, user.encode(), hashlib.sha256).hexdigest()[:32]
 
 
-def user_subscription(config_path, settings, user):
+def user_subscription(config_path, settings, user, *, info=None):
     token = user_token(settings, user)
-    uri, payload = render(settings["host"], node_info(config_path, user))
+    if info is None:
+        info = node_info(config_path, user)
+    uri, payload = render(settings["host"], info)
     url = f"{settings['scheme']}://{authority(settings['host'], settings['port'])}/sub/user-{token}.yaml"
     return token, uri, payload, url
 
 
-def node_info(config_path, user=None):
-    config = yaml.load(config_path.read_text(), Loader=yaml.BaseLoader)
-    if not isinstance(config, dict):
-        raise ValueError("Hysteria 配置为空")
-    auth = config.get("auth") or {}
+def node_credentials(auth, user=None):
     if auth.get("type") == "password":
         password = auth.get("password", "")
     elif auth.get("type", "").lower() == "userpass" and auth.get("userpass"):
@@ -195,6 +193,15 @@ def node_info(config_path, user=None):
     if not password:
         raise ValueError("Hysteria 密码为空")
 
+    return password, display_name(user) if user else "Hysteria2 节点"
+
+
+def node_info(config_path, user=None, *, config=None):
+    if config is None:
+        config = yaml.load(config_path.read_text(), Loader=yaml.BaseLoader)
+    if not isinstance(config, dict):
+        raise ValueError("Hysteria 配置为空")
+    password, label = node_credentials(config.get("auth") or {}, user)
     listen = config.get("listen") or ":443"
     first, hopping = port_range(listen.rsplit(":", 1)[-1])
     if not hopping:
@@ -228,7 +235,7 @@ def node_info(config_path, user=None):
     obfs_password = (obfs.get(mode) or {}).get("password", "") if mode else ""
     if mode and not obfs_password:
         raise ValueError("Salamander 配置没有密码")
-    return first, hopping, password, sni, insecure, fingerprint, obfs_password, display_name(user) if user else "Hysteria2 节点"
+    return first, hopping, password, sni, insecure, fingerprint, obfs_password, label
 
 
 def render(host, info):
@@ -314,18 +321,21 @@ def default_profile(settings):
 
 def publish(config_path, settings, configure_web=False):
     host, port, scheme, token = (settings[key] for key in ("host", "port", "scheme", "token"))
-    uri, payload = render(host, node_info(config_path))
+    config = yaml.load(config_path.read_text(), Loader=yaml.BaseLoader)
+    info = node_info(config_path, config=config)
+    uri, payload = render(host, info)
     profile_path = default_profile(settings)
     url = f"{scheme}://{authority(host, port)}/sub/clash-{token}.yaml"
-    config = yaml.load(config_path.read_text(), Loader=yaml.BaseLoader)
     auth = config.get("auth") or {}
     if configure_web and "user_secret" not in settings:
         settings["user_secret"] = secrets.token_hex(32)
-    profiles = [
-        user_subscription(config_path, settings, user)
-        for user in (auth.get("userpass") or {})
-        if auth.get("type", "").lower() == "userpass" and "user_secret" in settings
-    ]
+    profiles = []
+    if auth.get("type", "").lower() == "userpass" and "user_secret" in settings:
+        for user in auth.get("userpass") or {}:
+            password, label = node_credentials(auth, user)
+            profiles.append(user_subscription(
+                config_path, settings, user, info=(*info[:2], password, *info[3:-1], label),
+            ))
     if configure_web:
         name = f"[{host}]" if ":" in host else host
         listener = f"[::]:{port}" if ":" in host else str(port)
