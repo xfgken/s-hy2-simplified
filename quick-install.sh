@@ -43,8 +43,7 @@ SCRIPT_NAME="s-hy2"
 INSTALL_DIR="/opt/$SCRIPT_NAME"
 BIN_DIR="/usr/local/bin"
 LOCAL_SOURCE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO_URL="https://github.com/Xiaofei-Z/s-hy2"
-RAW_URL="https://raw.githubusercontent.com/Xiaofei-Z/s-hy2/main"
+KITE_ARCHIVE="https://codeload.github.com/xfgken/s-hy2-simplified/tar.gz/refs/heads/main"
 
 if [[ -r "$LOCAL_SOURCE/scripts/ui.sh" ]]; then
     source "$LOCAL_SOURCE/scripts/ui.sh"
@@ -125,112 +124,28 @@ install_dependencies() {
     echo -e "${GREEN}依赖安装完成${NC}"
 }
 
-# 下载单个文件
-download_file() {
-    local url="$1"
-    local output="$2"
-    local description="$3"
-
-    echo "  下载 $description..."
-    if ! curl -fsSL "$url" -o "$output"; then
-        echo -e "${RED}    失败: 无法下载 $description${NC}"
-        return 1
-    fi
-    return 0
-}
-
-# 下载脚本文件
+# Install from one consistent repository snapshot.
 download_scripts() {
-    echo -e "${BLUE}下载 Hysteria2 配置管理脚本...${NC}"
-
-    # 创建安装目录
-    if ! mkdir -p "$INSTALL_DIR" "$INSTALL_DIR/scripts" "$INSTALL_DIR/templates"; then
-        echo -e "${RED}错误: 无法创建安装目录${NC}"
-        exit 1
+    local source="$1"
+    [[ -f "$source/hy2-manager.sh" && -f "$source/install.sh" &&
+       -f "$source/scripts/subscription.py" && -f "$source/scripts/users.py" &&
+       -f "$source/scripts/ui.sh" ]] || return 1
+    mkdir -p "$INSTALL_DIR" || return 1
+    if [[ "$source" != "$INSTALL_DIR" ]]; then
+        cp -R "$source"/{hy2-manager.sh,install.sh,scripts,templates,config} "$INSTALL_DIR/" || return 1
     fi
-
-    if [[ -f "$LOCAL_SOURCE/scripts/subscription.py" ]]; then
-        if [[ "$LOCAL_SOURCE" != "$INSTALL_DIR" ]]; then
-            cp -R "$LOCAL_SOURCE"/{hy2-manager.sh,install.sh,scripts,templates,config} "$INSTALL_DIR/" || return 1
-        fi
-        chmod +x "$INSTALL_DIR/hy2-manager.sh"
-        return
-    fi
-
-    cd "$INSTALL_DIR" || {
-        echo -e "${RED}错误: 无法进入安装目录${NC}"
-        exit 1
-    }
-
-    local failed_downloads=0
-
-    # 下载主脚本 (必需文件)
-    if ! download_file "$RAW_URL/hy2-manager.sh" "hy2-manager.sh" "主脚本"; then
-        echo -e "${RED}错误: 主脚本下载失败,无法继续安装${NC}"
-        exit 1
-    fi
-
-    # 下载主安装脚本 (必需文件,在根目录)
-    if ! download_file "$RAW_URL/install.sh" "install.sh" "主安装脚本"; then
-        echo -e "${RED}错误: 主安装脚本下载失败,无法继续安装${NC}"
-        exit 1
-    fi
-
-    # 下载功能脚本
-    echo "下载功能模块..."
-    local scripts=(
-        "common.sh:公共库脚本"
-        "config.sh:配置脚本"
-        "config-loader.sh:配置加载器"
-        "service.sh:服务管理脚本"
-        "domain-test.sh:域名测试脚本"
-        "node-info.sh:节点信息脚本"
-        "input-validation.sh:输入验证模块"
-        "secure-download.sh:安全下载模块"
-        "firewall-manager.sh:防火墙管理模块"
-        "outbound-manager.sh:出站管理模块"
-        "performance-monitor.sh:性能监控模块"
-        "performance-utils.sh:性能工具模块"
-        "post-deploy-check.sh:部署后检查模块"
-        "sys-opt.sh:系统性能优化模块"
-        "update.sh:脚本更新模块"
-    )
-
-    for script_info in "${scripts[@]}"; do
-        IFS=':' read -r script_name script_desc <<< "$script_info"
-        if ! download_file "$RAW_URL/scripts/$script_name" "scripts/$script_name" "$script_desc"; then
-            ((failed_downloads++))
-        fi
-    done
-
-    # 下载配置模板
-    echo "下载配置模板..."
-    local templates=(
-        "acme-config.yaml:ACME配置模板"
-        "self-cert-config.yaml:自签名配置模板"
-        "client-config.yaml:客户端配置模板"
-    )
-
-    for template_info in "${templates[@]}"; do
-        IFS=':' read -r template_name template_desc <<< "$template_info"
-        if ! download_file "$RAW_URL/templates/$template_name" "templates/$template_name" "$template_desc"; then
-            ((failed_downloads++))
-        fi
-    done
-
-    # 注意：出站配置模板由 outbound-manager.sh 动态生成，无需下载
-
-    # 设置执行权限
-    echo "设置执行权限..."
-    chmod +x hy2-manager.sh 2>/dev/null || echo -e "${YELLOW}警告: 无法设置主脚本执行权限${NC}"
-    chmod +x scripts/*.sh 2>/dev/null || echo -e "${YELLOW}警告: 无法设置脚本执行权限${NC}"
-
-    if [[ $failed_downloads -gt 0 ]]; then
-        echo -e "${YELLOW}警告: $failed_downloads 个文件下载失败，但继续安装...${NC}"
-    fi
-
-    echo -e "${GREEN}脚本文件下载完成${NC}"
+    chmod +x "$INSTALL_DIR/hy2-manager.sh"
 }
+
+run_from_archive() (
+    local work
+    work=$(mktemp -d) || return 1
+    trap 'rm -rf -- "$work"' EXIT
+    curl -fsSL --max-time 120 "$KITE_ARCHIVE" -o "$work/kite.tar.gz" &&
+        tar -xzf "$work/kite.tar.gz" --strip-components=1 -C "$work" &&
+        [[ -f "$work/scripts/subscription.py" ]] &&
+        bash "$work/quick-install.sh" "$@"
+)
 
 # 创建符号链接
 create_symlink() {
@@ -357,13 +272,19 @@ main() {
         exit 0
     fi
 
+    if [[ ! -f "$LOCAL_SOURCE/scripts/subscription.py" ]]; then
+        check_root || return 1
+        run_from_archive "$@"
+        return
+    fi
+
     if [[ "${1:-}" == --update ]]; then
         check_root || return 1
         if [[ ! -f "$LOCAL_SOURCE/scripts/users.py" || ! -f "$INSTALL_DIR/hy2-manager.sh" ]]; then
             echo "请在 Kite 源码目录执行更新，VPS 上需有现有安装。"
             return 1
         fi
-        download_scripts && create_symlink || return 1
+        download_scripts "$LOCAL_SOURCE" && create_symlink || return 1
         if [[ -f /var/lib/s-hy2-sub/web.json && -f /etc/hysteria/config.yaml ]]; then
             python3 "$INSTALL_DIR/scripts/subscription.py" refresh /etc/hysteria/config.yaml ||
                 echo "脚本已更新，订阅刷新失败，请在 Kite 中重试。"
@@ -398,7 +319,7 @@ main() {
 
     install_dependencies  # 依赖安装失败不强制退出
 
-    if ! download_scripts; then
+    if ! download_scripts "$LOCAL_SOURCE"; then
         echo -e "${RED}安装失败: 脚本下载失败${NC}"
         exit 1
     fi

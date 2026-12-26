@@ -201,7 +201,7 @@ first_setup() {
     fi
     kite_title "安装与首次配置"
     safe_source_script "$SCRIPT_DIR/install.sh" "安装脚本" || return 1
-    if (( ! was_installed )) || [[ ! -f "$CONFIG_PATH" ]]; then
+    if [[ ! -f "$CONFIG_PATH" ]]; then
         new_config=1
         read -r -p "首个账号 Hysteria2-（输入字母或数字）：" suffix || return 1
         subscription_tool account "$suffix" >/dev/null || return 1
@@ -232,9 +232,7 @@ first_setup() {
         log_error "HY2 未监听 UDP ${chosen%%-*}。"
         return 1
     fi
-    if (( new_config )); then
-        python3 "$SCRIPTS_DIR/users.py" enable "$CONFIG_PATH" "$SERVICE_NAME" || return 1
-    fi
+    python3 "$SCRIPTS_DIR/users.py" setup-stats "$CONFIG_PATH" "$SERVICE_NAME" || return 1
     configure_subscription || return 1
     print_subscription_links
     wait_for_user
